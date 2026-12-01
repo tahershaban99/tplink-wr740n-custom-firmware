@@ -835,8 +835,8 @@ void meter_tick(double dt_sec) {
         prev_down[i] = g_devices[i].down_bytes;
     }
 
-    fw_read_counters(g_devices, g_device_count);
     uint64_t ipt_now_ns = monotonic_ns();
+    fw_read_counters(g_devices, g_device_count);
     double ipt_dt = (s_prev_ipt_ns > 0 && ipt_now_ns > s_prev_ipt_ns)
                         ? ((double)(ipt_now_ns - s_prev_ipt_ns) / 1e9)
                         : dt_sec;

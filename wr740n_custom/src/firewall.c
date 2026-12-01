@@ -257,10 +257,11 @@ void fw_sync_blocks_and_vip(rmeter_device_t *devs, int count) {
     prune_orphan_chain_rules("RMETER_UL", true, devs, count);
 }
 
-/* Compensate L2/IP/TCP framing + ACK pacing overhead (~6%) so TCP goodput hits target Mbps */
-static uint32_t compensate_goodput_kbps(uint32_t target_kbps) {
+/* Compensate L2/IP/TCP framing + ACK pacing overhead (~6% DL, ~2% UL so upload cap stays tight) */
+static uint32_t compensate_goodput_kbps(uint32_t target_kbps, bool is_dl) {
     if (target_kbps == 0) return 0;
-    uint64_t comp = ((uint64_t)target_kbps * 106ULL + 50ULL) / 100ULL;
+    uint64_t pct = is_dl ? 106ULL : 102ULL;
+    uint64_t comp = ((uint64_t)target_kbps * pct + 50ULL) / 100ULL;
     if (comp < 64ULL) comp = 64ULL;
     if (comp > 1000000ULL) comp = 1000000ULL;
     return (uint32_t)comp;
@@ -290,7 +291,7 @@ static void apply_dir_htb(rmeter_device_t *devs, int count, const char *ifname,
     for (int i = 0; i < count; i++) {
         if (!devs[i].blocked && ip_valid(devs[i].ip) && devs[i].gaming_mode) vip_cnt++;
     }
-    uint32_t root_wire = compensate_goodput_kbps(root_kbps);
+    uint32_t root_wire = compensate_goodput_kbps(root_kbps, is_dl);
     if (root_wire < 256) root_wire = 256;
 
     uint32_t def_rate = vip_cnt ? ((root_wire * 10U) / 100U) : ((root_wire * 50U) / 100U);
@@ -344,7 +345,7 @@ static void apply_dir_htb(rmeter_device_t *devs, int count, const char *ifname,
         if (cap == 0 && !devs[i].gaming_mode) continue;
 
         unsigned int cid = 0x10U + (unsigned int)i;
-        uint32_t cap_wire = compensate_goodput_kbps(cap);
+        uint32_t cap_wire = compensate_goodput_kbps(cap, is_dl);
         uint32_t ceil_k = (cap_wire > 0) ? ((wan_capped && cap_wire > root_wire) ? root_wire : cap_wire) : root_wire;
         if (ceil_k < 64) ceil_k = 64;
         uint32_t rate_k = (cap_wire > 0) ? ceil_k : (devs[i].gaming_mode ? vip_share : def_rate);

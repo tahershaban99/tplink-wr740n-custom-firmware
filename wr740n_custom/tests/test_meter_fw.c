@@ -196,13 +196,13 @@ static void test_htb_global_and_headroom(void) {
             has_dl_root = true;
         }
         if (strstr(s_cmds[i], "tc qdisc add dev eth1 root handle 2: htb") &&
-            strstr(s_cmds[i], "rate 10600kbit ceil 10600kbit")) {
+            strstr(s_cmds[i], "rate 10200kbit ceil 10200kbit")) {
             has_ul_root = true;
         }
     }
     assert(has_dl_root && has_ul_root);
 
-    /* Per-device 30 Mbps cap must include burst, cburst, quantum, and +6% overhead headroom */
+    /* Per-device 30 Mbps DL (+6%) and 10 Mbps UL (+2%) cap must include burst, cburst, quantum */
     s_cmd_cnt = 0;
     devs[0].cap_down_kbps = 30000;
     devs[0].cap_up_kbps = 10000;
@@ -214,7 +214,7 @@ static void test_htb_global_and_headroom(void) {
             has_dev_dl = true;
         }
         if (strstr(s_cmds[i], "tc class add dev eth1 parent 2:1 classid 2:10 htb") &&
-            strstr(s_cmds[i], "rate 10600kbit ceil 10600kbit burst 26500 cburst 26500 quantum 13250")) {
+            strstr(s_cmds[i], "rate 10200kbit ceil 10200kbit burst 25500 cburst 25500 quantum 12750")) {
             has_dev_ul = true;
         }
     }
