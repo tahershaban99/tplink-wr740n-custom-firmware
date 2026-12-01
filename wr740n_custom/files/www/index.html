@@ -166,6 +166,13 @@ body{
 .sec-h{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding-bottom:8px;margin-bottom:10px;border-bottom:1px solid var(--brd)}
 .sec-h h2{font-size:calc(13.5px * var(--fs-k,1));font-weight:700;display:flex;align-items:center;gap:6px}
 .sec-badge{font-size:calc(11px * var(--fs-k,1));font-weight:600;padding:2px 8px;border-radius:4px;background:var(--surf-2);border:1px solid var(--brd);color:var(--muted)}
+.ug-td{padding:9px 12px!important;text-align:right!important;background:var(--pri-soft)!important;border-top:2px solid var(--pri)!important;border-bottom:1px solid var(--brd-strong)!important;color:var(--txt)}
+.ug-card{grid-column:1/-1;padding:9px 12px;border-radius:var(--r);background:var(--pri-soft);border:1px solid var(--brd-strong);border-right:3px solid var(--pri);color:var(--txt)}
+.ug-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;font-size:calc(12px * var(--fs-k,1))}
+.ug-name{font-weight:700;font-size:calc(13px * var(--fs-k,1));color:var(--pri);display:inline-flex;align-items:center;gap:6px}
+.ug-chip{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:6px;background:var(--surf);border:1px solid var(--brd);font-size:calc(11.5px * var(--fs-k,1));color:var(--txt)}
+.ug-chip b{color:var(--pri)}
+.ug-chip small{color:var(--muted);font-weight:500}
 
 /* OVERVIEW GROUPED CATEGORIES */
 .spd-pair{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-bottom:10px}
@@ -1557,9 +1564,9 @@ function userGroupStats(cid){
 }
 function ugHeaderHtml(cid){
   const g=userGroupStats(cid);
-  if(!cid) return `👤 <b>${g.lbl}</b> <span class="badge">${g.cnt}</span> • 📊 الاستهلاك الكلي: <b>${fmtBytes(g.used)}</b>`;
+  if(!cid) return `<div class="ug-bar"><span class="ug-name">👤 ${g.lbl}</span><span class="ug-chip"><small>الأجهزة:</small> <b>${g.cnt}</b></span><span class="ug-chip"><small>📊 الاستهلاك الكلي:</small> <b class="num">${fmtBytes(g.used)}</b></span></div>`;
   const limTxt=g.lim>0?fmtBytes(g.lim):'مفتوحة ♾️';
-  return `👤 <b>${esc(g.lbl)}</b> • 🆔 <code>${esc(cid)}</code> • 📦 الباقة الكلية: <b>${limTxt}</b> • 📊 الاستهلاك الكلي: <b>${fmtBytes(g.used)}</b> • ⚖️ الموزع: <b>${fmtBytes(g.alloc)}</b>${g.over?' <span class="badge err">⚠️ متجاوز</span>':''}`;
+  return `<div class="ug-bar"><span class="ug-name">👤 ${esc(g.lbl)}</span><span class="ug-chip"><small>🆔 المعرف:</small> <code class="code">${esc(cid)}</code></span><span class="ug-chip"><small>📦 الباقة الكلية:</small> <b class="num">${limTxt}</b></span><span class="ug-chip"><small>📊 الاستهلاك الكلي:</small> <b class="num">${fmtBytes(g.used)}</b></span><span class="ug-chip"><small>⚖️ الموزع:</small> <b class="num">${fmtBytes(g.alloc)}</b></span>${g.over?'<span class="badge err">⚠️ متجاوز</span>':''}</div>`;
 }
 function renderListInto(wrap,list,emptyMsg,isTbl,force,grouped){
   const key=list.map(d=>d.mac+(grouped?'@'+(d.tg_chat_id||''):'')+(openPin[d.mac]?'+':'')).join('|');
@@ -1658,9 +1665,9 @@ function renderListInto(wrap,list,emptyMsg,isTbl,force,grouped){
   list.forEach(d=>{const k=d.tg_chat_id||'';if(!map[k]){map[k]=[];order.push(k);}map[k].push(d);});
   order.sort((a,b)=>{if(!a&&b)return 1;if(a&&!b)return -1;return a.localeCompare(b);});
   if(isTbl){
-    wrap.innerHTML=order.map(k=>`<tr><td colspan="9" data-ugroup="${esc(k)}" style="text-align:right;background:rgba(132,204,22,.1);border-top:2px solid rgba(132,204,22,.35);padding:7px 10px;font-size:12px">${ugHeaderHtml(k)}</td></tr>`+map[k].map(rowHtml).join('')).join('');
+    wrap.innerHTML=order.map(k=>`<tr><td colspan="9" class="ug-td" data-ugroup="${esc(k)}">${ugHeaderHtml(k)}</td></tr>`+map[k].map(rowHtml).join('')).join('');
   }else{
-    wrap.innerHTML=order.map(k=>`<div style="grid-column:1/-1;background:rgba(132,204,22,.1);border:1px solid rgba(132,204,22,.3);border-radius:8px;padding:8px 10px;font-size:12px" data-ugroup="${esc(k)}">${ugHeaderHtml(k)}</div>`+map[k].map(cardHtml).join('')).join('');
+    wrap.innerHTML=order.map(k=>`<div class="ug-card" data-ugroup="${esc(k)}">${ugHeaderHtml(k)}</div>`+map[k].map(cardHtml).join('')).join('');
   }
 }
 
