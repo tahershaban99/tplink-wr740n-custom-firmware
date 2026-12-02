@@ -868,6 +868,18 @@ int main(void) {
         return 0;
     }
 
+    if (strcmp(action, "diag") == 0) {
+        printf("Content-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\n\r\n");
+        FILE *fp = popen("cat /proc/loadavg 2>/dev/null; echo '--- TOP ---'; top -b -n 1 2>/dev/null | head -n 25; echo '--- LOG ---'; logread 2>/dev/null | tail -n 25", "r");
+        if (fp) {
+            char buf[512];
+            size_t n;
+            while ((n = fread(buf, 1, sizeof(buf), fp)) > 0) fwrite(buf, 1, n, stdout);
+            pclose(fp);
+        }
+        return 0;
+    }
+
     if (strcmp(action, "ntp_sync") == 0) {
         system("(ntpd -q -n -p pool.ntp.org -p time.google.com >/dev/null 2>&1 & p=$!; sleep 3; kill $p 2>/dev/null) >/dev/null 2>&1");
         send_json_hdr(NULL);

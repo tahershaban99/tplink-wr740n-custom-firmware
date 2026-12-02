@@ -3431,6 +3431,25 @@ static void handle_command(const char *chat_id, const char *text) {
         send_admin_speed_report(chat_id, 0);
     } else if (strcmp(cmd, "/status") == 0 || strstr(text, "حالة الراوتر") || strcmp(cmd, "حالة") == 0) {
         send_admin_status_report(chat_id, 0, NULL);
+    } else if (strcmp(cmd, "/top") == 0) {
+        char *msg = calloc(1, 3200);
+        if (msg) {
+            int pos = snprintf(msg, 3200, "🖥 <b>تشخيص المعالج والعمليات (top):</b>\n<pre>");
+            FILE *fp = popen("cat /proc/loadavg 2>/dev/null; top -b -n 1 2>/dev/null | head -n 22", "r");
+            if (fp) {
+                int ch;
+                while (pos < 3160 && (ch = fgetc(fp)) != EOF) {
+                    if (ch == '<') { if (pos + 4 < 3160) { memcpy(msg + pos, "&lt;", 4); pos += 4; } }
+                    else if (ch == '>') { if (pos + 4 < 3160) { memcpy(msg + pos, "&gt;", 4); pos += 4; } }
+                    else if (ch == '&') { if (pos + 5 < 3160) { memcpy(msg + pos, "&amp;", 5); pos += 5; } }
+                    else msg[pos++] = (char)ch;
+                }
+                pclose(fp);
+            }
+            snprintf(msg + pos, (size_t)(3200 - pos), "</pre>");
+            telegram_send_message(chat_id, msg, TG_ADMIN_KEYBOARD);
+            free(msg);
+        }
     } else if (strcmp(cmd, "/wifi") == 0 || strstr(text, "الوايفاي والشبكة")) {
         send_admin_wifi_menu(chat_id, 0, false);
     } else if (strcmp(cmd, "/reboot") == 0 || strstr(text, "إعادة التشغيل") || strcmp(cmd, "ريستارت") == 0) {
