@@ -33,6 +33,13 @@ static uint64_t s_prev_wan_ns = 0;
 static uint64_t s_prev_ipt_ns = 0;
 static uint64_t s_last_saved_raw_bytes = 0;
 static bool s_wan_init = false;
+static char s_wan_cnt_if[32] = "";
+static bool s_wan_cnt_init = false;
+static uint64_t s_prev_wan_cnt_rx = 0;
+static uint64_t s_prev_wan_cnt_tx = 0;
+static uint32_t s_up_rem[RMETER_MAX_DEVICES];
+static uint32_t s_dn_rem[RMETER_MAX_DEVICES];
+static uint32_t s_wan_rem = 0;
 
 static uint64_t monotonic_ns(void) {
     struct timespec ts;
@@ -73,19 +80,39 @@ static void norm_mac(const char *in, char *out, size_t sz) {
     out[i] = '\0';
 }
 
+static uint32_t eff_scale_bp(void) {
+    if (g_config.scale_mode != 0) return 10000U;
+    uint32_t bp = g_config.scale_bp ? g_config.scale_bp
+                  : ((uint32_t)(g_config.scale_pct ? g_config.scale_pct : 100U) * 100U);
+    if (bp < 5000U) bp = 5000U;
+    if (bp > 20000U) bp = 20000U;
+    return bp;
+}
+
+static uint64_t scale_delta_bp(uint64_t raw_delta, uint32_t *rem) {
+    if (raw_delta == 0) return 0;
+    uint32_t bp = eff_scale_bp();
+    if (bp == 10000U) return raw_delta;
+    uint64_t q = raw_delta / 10000ULL;
+    uint64_t r = raw_delta % 10000ULL;
+    uint64_t acc = r * (uint64_t)bp + (uint64_t)(rem ? *rem : 0U);
+    if (rem) *rem = (uint32_t)(acc % 10000ULL);
+    return q * (uint64_t)bp + (acc / 10000ULL);
+}
+
 uint64_t meter_scaled_bytes(uint64_t raw) {
-    if (g_config.scale_mode == 0 && g_config.scale_pct != 100 && g_config.scale_pct > 0) {
-        return (raw * (uint64_t)g_config.scale_pct) / 100ULL;
-    }
     return raw;
 }
 
 uint64_t meter_total_used_bytes(void) {
+    if (g_config.wan_used_bytes > 0 || g_config.cal_has_base) {
+        return g_config.wan_used_bytes;
+    }
     uint64_t sum = g_config.archived_used_bytes;
     for (int i = 0; i < g_device_count; i++) {
         sum += g_devices[i].up_bytes + g_devices[i].down_bytes;
     }
-    return meter_scaled_bytes(sum);
+    return sum;
 }
 
 int meter_find_by_mac(const char *mac) {
@@ -164,11 +191,17 @@ static int ensure_device(const char *mac, const char *ip, const char *hostname) 
             g_config.archived_used_bytes += g_devices[ev].up_bytes + g_devices[ev].down_bytes;
             for (int i = ev; i + 1 < g_device_count; i++) {
                 g_devices[i] = g_devices[i + 1];
+                s_up_rem[i] = s_up_rem[i + 1];
+                s_dn_rem[i] = s_dn_rem[i + 1];
             }
             g_device_count--;
+            s_up_rem[g_device_count] = 0;
+            s_dn_rem[g_device_count] = 0;
         }
         idx = g_device_count++;
         memset(&g_devices[idx], 0, sizeof(rmeter_device_t));
+        s_up_rem[idx] = 0;
+        s_dn_rem[idx] = 0;
         snprintf(g_devices[idx].mac, sizeof(g_devices[idx].mac), "%s", m);
         if (g_config.unassigned_policy_enabled) {
             g_devices[idx].quota_bytes = g_config.unassigned_quota_bytes;
@@ -209,7 +242,9 @@ static void init_default_config(void) {
     g_config.period_days = 30;
     g_config.gb_standard = 1024;
     g_config.scale_pct = 100;
+    g_config.scale_bp = 10000;
     g_config.scale_mode = 0;
+    g_config.scale_migrated = 1;
     g_config.auto_reboot_enabled = false;
     g_config.auto_reboot_hour = 4;
     g_config.auto_reboot_min = 0;
@@ -237,8 +272,10 @@ void meter_load_all(void) {
     flash_path(p_cfg, sizeof(p_cfg), "config.conf");
     flash_path(p_alerts, sizeof(p_alerts), "tg_alerts.conf");
     flash_path(p_db, sizeof(p_db), "devices.db");
+    bool saw_cfg = false, saw_migrated = false, saw_scale_bp = false;
     FILE *fp = fopen(p_cfg, "r");
     if (fp) {
+        saw_cfg = true;
         char line[384];
         while (fgets(line, sizeof(line), fp)) {
             char *nl = strpbrk(line, "\r\n");
@@ -250,6 +287,10 @@ void meter_load_all(void) {
             const char *v = eq + 1;
             if (strcmp(k, "main_quota_bytes") == 0) g_config.main_quota_bytes = strtoull(v, NULL, 10);
             else if (strcmp(k, "archived_used_bytes") == 0) g_config.archived_used_bytes = strtoull(v, NULL, 10);
+            else if (strcmp(k, "wan_used_bytes") == 0) g_config.wan_used_bytes = strtoull(v, NULL, 10);
+            else if (strcmp(k, "wan_raw_bytes") == 0) g_config.wan_raw_bytes = strtoull(v, NULL, 10);
+            else if (strcmp(k, "cal_base_raw") == 0) g_config.cal_base_raw = strtoull(v, NULL, 10);
+            else if (strcmp(k, "cal_base_isp") == 0) g_config.cal_base_isp = strtoull(v, NULL, 10);
             else if (strcmp(k, "wan_down_kbps") == 0) g_config.wan_down_kbps = (uint32_t)strtoul(v, NULL, 10);
             else if (strcmp(k, "wan_up_kbps") == 0) g_config.wan_up_kbps = (uint32_t)strtoul(v, NULL, 10);
             else if (strcmp(k, "start_date") == 0) snprintf(g_config.start_date, sizeof(g_config.start_date), "%s", v);
@@ -257,7 +298,10 @@ void meter_load_all(void) {
             else if (strcmp(k, "period_days") == 0) g_config.period_days = (uint16_t)atoi(v);
             else if (strcmp(k, "gb_standard") == 0) g_config.gb_standard = (uint16_t)atoi(v);
             else if (strcmp(k, "scale_pct") == 0) g_config.scale_pct = (uint16_t)atoi(v);
+            else if (strcmp(k, "scale_bp") == 0) { g_config.scale_bp = (uint16_t)atoi(v); saw_scale_bp = true; }
             else if (strcmp(k, "scale_mode") == 0) g_config.scale_mode = (uint8_t)atoi(v);
+            else if (strcmp(k, "scale_migrated") == 0) { g_config.scale_migrated = (uint8_t)atoi(v); saw_migrated = true; }
+            else if (strcmp(k, "cal_has_base") == 0) g_config.cal_has_base = (uint8_t)atoi(v);
             else if (strcmp(k, "auto_reboot_enabled") == 0) g_config.auto_reboot_enabled = (atoi(v) != 0);
             else if (strcmp(k, "auto_reboot_hour") == 0) g_config.auto_reboot_hour = (uint8_t)atoi(v);
             else if (strcmp(k, "auto_reboot_min") == 0) g_config.auto_reboot_min = (uint8_t)atoi(v);
@@ -351,7 +395,33 @@ void meter_load_all(void) {
         }
         fclose(fp);
     }
-    s_last_saved_raw_bytes = 0;
+    if (!saw_scale_bp) {
+        g_config.scale_bp = (uint16_t)((g_config.scale_pct ? g_config.scale_pct : 100U) * 100U);
+    }
+    if (saw_cfg && !saw_migrated) {
+        uint64_t old_pct = (g_config.scale_mode == 0 && g_config.scale_pct > 0) ? (uint64_t)g_config.scale_pct : 100ULL;
+        if (old_pct != 100ULL) {
+            g_config.archived_used_bytes = (g_config.archived_used_bytes * old_pct) / 100ULL;
+            for (int i = 0; i < g_device_count; i++) {
+                g_devices[i].up_bytes = (g_devices[i].up_bytes * old_pct) / 100ULL;
+                g_devices[i].down_bytes = (g_devices[i].down_bytes * old_pct) / 100ULL;
+            }
+        }
+        uint64_t mig_sum = g_config.archived_used_bytes;
+        for (int i = 0; i < g_device_count; i++) {
+            mig_sum += g_devices[i].up_bytes + g_devices[i].down_bytes;
+        }
+        if (g_config.wan_used_bytes == 0 && mig_sum > 0) {
+            g_config.wan_used_bytes = mig_sum;
+        }
+        g_config.scale_bp = 10000;
+        g_config.scale_pct = 100;
+        g_config.scale_mode = 0;
+        g_config.scale_migrated = 1;
+        g_flash_dirty = true;
+    }
+
+    s_last_saved_raw_bytes = g_config.wan_used_bytes;
     for (int i = 0; i < g_device_count; i++) {
         s_last_saved_raw_bytes += g_devices[i].up_bytes + g_devices[i].down_bytes;
     }
@@ -413,7 +483,7 @@ bool meter_save_all(void) {
     int snap_cnt = g_device_count;
     if (snap_cnt < 0) snap_cnt = 0;
     if (snap_cnt > RMETER_MAX_DEVICES) snap_cnt = RMETER_MAX_DEVICES;
-    uint64_t snap_raw = 0;
+    uint64_t snap_raw = snap_cfg->wan_used_bytes;
     if (snap_cnt > 0) {
         memcpy(snap_devs, g_devices, sizeof(rmeter_device_t) * (size_t)snap_cnt);
         for (int i = 0; i < snap_cnt; i++) {
@@ -455,6 +525,10 @@ bool meter_save_all(void) {
         if (fp) {
             fprintf(fp, "main_quota_bytes=%llu\n", (unsigned long long)snap_cfg->main_quota_bytes);
             fprintf(fp, "archived_used_bytes=%llu\n", (unsigned long long)snap_cfg->archived_used_bytes);
+            fprintf(fp, "wan_used_bytes=%llu\n", (unsigned long long)snap_cfg->wan_used_bytes);
+            fprintf(fp, "wan_raw_bytes=%llu\n", (unsigned long long)snap_cfg->wan_raw_bytes);
+            fprintf(fp, "cal_base_raw=%llu\n", (unsigned long long)snap_cfg->cal_base_raw);
+            fprintf(fp, "cal_base_isp=%llu\n", (unsigned long long)snap_cfg->cal_base_isp);
             fprintf(fp, "wan_down_kbps=%u\n", (unsigned)snap_cfg->wan_down_kbps);
             fprintf(fp, "wan_up_kbps=%u\n", (unsigned)snap_cfg->wan_up_kbps);
             fprintf(fp, "start_date=%s\n", snap_cfg->start_date);
@@ -462,7 +536,10 @@ bool meter_save_all(void) {
             fprintf(fp, "period_days=%u\n", (unsigned)snap_cfg->period_days);
             fprintf(fp, "gb_standard=%u\n", (unsigned)snap_cfg->gb_standard);
             fprintf(fp, "scale_pct=%u\n", (unsigned)snap_cfg->scale_pct);
+            fprintf(fp, "scale_bp=%u\n", (unsigned)snap_cfg->scale_bp);
             fprintf(fp, "scale_mode=%u\n", (unsigned)snap_cfg->scale_mode);
+            fprintf(fp, "scale_migrated=%u\n", (unsigned)snap_cfg->scale_migrated);
+            fprintf(fp, "cal_has_base=%u\n", (unsigned)snap_cfg->cal_has_base);
             fprintf(fp, "auto_reboot_enabled=%d\n", snap_cfg->auto_reboot_enabled ? 1 : 0);
             fprintf(fp, "auto_reboot_hour=%u\n", (unsigned)snap_cfg->auto_reboot_hour);
             fprintf(fp, "auto_reboot_min=%u\n", (unsigned)snap_cfg->auto_reboot_min);
@@ -659,7 +736,16 @@ static void refresh_net_meta(void) {
 void meter_init(void) {
     mkdir("/tmp/rmeter", 0755);
     mkdir("/etc/rmeter", 0755);
+    s_wan_init = false;
+    s_wan_cnt_init = false;
+    s_wan_cnt_if[0] = '\0';
+    s_wan_rem = 0;
+    memset(s_up_rem, 0, sizeof(s_up_rem));
+    memset(s_dn_rem, 0, sizeof(s_dn_rem));
     meter_load_all();
+    if (g_flash_dirty) {
+        meter_save_all();
+    }
     fw_detect_wan_if(g_wan_if, sizeof(g_wan_if));
     refresh_net_meta();
     char p_idx[96];
@@ -854,13 +940,18 @@ void meter_tick(double dt_sec) {
     s_prev_ipt_ns = ipt_now_ns;
 
     uint64_t total_raw_bytes = 0;
+    uint64_t prev_dev_sum = 0;
     for (int i = 0; i < g_device_count; i++) {
-        uint64_t du = (g_devices[i].up_bytes >= prev_up[i]) ? (g_devices[i].up_bytes - prev_up[i]) : 0;
-        uint64_t dd = (g_devices[i].down_bytes >= prev_down[i]) ? (g_devices[i].down_bytes - prev_down[i]) : 0;
+        uint64_t raw_du = (g_devices[i].up_bytes >= prev_up[i]) ? (g_devices[i].up_bytes - prev_up[i]) : 0;
+        uint64_t raw_dd = (g_devices[i].down_bytes >= prev_down[i]) ? (g_devices[i].down_bytes - prev_down[i]) : 0;
+        prev_dev_sum += prev_up[i] + prev_down[i];
+
+        g_devices[i].up_bytes = prev_up[i] + scale_delta_bp(raw_du, &s_up_rem[i]);
+        g_devices[i].down_bytes = prev_down[i] + scale_delta_bp(raw_dd, &s_dn_rem[i]);
         total_raw_bytes += g_devices[i].up_bytes + g_devices[i].down_bytes;
 
-        uint32_t inst_up = calc_clamped_bps(du, ipt_dt);
-        uint32_t inst_dn = calc_clamped_bps(dd, ipt_dt);
+        uint32_t inst_up = calc_clamped_bps(raw_du, ipt_dt);
+        uint32_t inst_dn = calc_clamped_bps(raw_dd, ipt_dt);
 
         g_devices[i].cur_up_bps = smooth_bps(g_devices[i].cur_up_bps, inst_up);
         g_devices[i].cur_down_bps = smooth_bps(g_devices[i].cur_down_bps, inst_dn);
@@ -876,7 +967,7 @@ void meter_tick(double dt_sec) {
             /* Device left wlan0: keep instant-offline on disconnect, but allow transition
              * to LAN/downstream-AP if traffic or REACHABLE neigh appears afterward. */
             if (s_wifi_left_at[i] == 0) s_wifi_left_at[i] = now;
-            bool roamed_traffic = (du > 0 || dd > 0) && (now > s_wifi_left_at[i]);
+            bool roamed_traffic = (raw_du > 0 || raw_dd > 0) && (now > s_wifi_left_at[i]);
             bool roamed_neigh = s_lan_neigh_seen[i] && ((now - s_wifi_left_at[i]) >= 5);
             if (roamed_traffic || roamed_neigh) {
                 g_devices[i].is_wifi = false;
@@ -884,7 +975,7 @@ void meter_tick(double dt_sec) {
                 if (!g_devices[i].online || g_devices[i].connected_at == 0) g_devices[i].connected_at = now;
                 g_devices[i].last_seen = now;
             }
-        } else if ((du > 0 || dd > 0)) {
+        } else if ((raw_du > 0 || raw_dd > 0)) {
             if (!g_devices[i].online || g_devices[i].connected_at == 0) g_devices[i].connected_at = now;
             g_devices[i].last_seen = now;
         }
@@ -923,15 +1014,7 @@ void meter_tick(double dt_sec) {
         }
     }
 
-    /* Mark flash dirty periodically as traffic accumulates so sudden power loss loses <= 10 min */
-    if (total_raw_bytes < s_last_saved_raw_bytes) {
-        s_last_saved_raw_bytes = total_raw_bytes;
-    } else if (total_raw_bytes - s_last_saved_raw_bytes >= 1048576ULL) {
-        s_last_saved_raw_bytes = total_raw_bytes;
-        g_flash_dirty = true;
-    }
-
-    /* Total WAN speed measured with exact monotonic timestamp directly at sysfs read */
+    /* Total WAN speed & true WAN byte accumulation measured directly from WAN sysfs */
     char p_rx[96], p_tx[96];
     snprintf(p_rx, sizeof(p_rx), "/sys/class/net/%s/statistics/rx_bytes", g_wan_if);
     snprintf(p_tx, sizeof(p_tx), "/sys/class/net/%s/statistics/tx_bytes", g_wan_if);
@@ -950,6 +1033,40 @@ void meter_tick(double dt_sec) {
         s_prev_wan_tx = tx;
         s_prev_wan_ns = wan_now_ns;
         s_wan_init = true;
+
+        if (!s_wan_cnt_init || strcmp(g_wan_if, s_wan_cnt_if) != 0) {
+            snprintf(s_wan_cnt_if, sizeof(s_wan_cnt_if), "%s", g_wan_if);
+            s_prev_wan_cnt_rx = rx;
+            s_prev_wan_cnt_tx = tx;
+            s_wan_cnt_init = true;
+            if (g_config.wan_used_bytes == 0 && !g_config.cal_has_base) {
+                uint64_t seed = g_config.archived_used_bytes + prev_dev_sum;
+                if (seed > 0) g_config.wan_used_bytes = seed;
+            }
+        } else {
+            uint64_t d_rx = (rx >= s_prev_wan_cnt_rx) ? (rx - s_prev_wan_cnt_rx) : rx;
+            uint64_t d_tx = (tx >= s_prev_wan_cnt_tx) ? (tx - s_prev_wan_cnt_tx) : tx;
+            s_prev_wan_cnt_rx = rx;
+            s_prev_wan_cnt_tx = tx;
+            if (d_rx + d_tx > 0) {
+                if (g_config.wan_used_bytes == 0 && !g_config.cal_has_base) {
+                    uint64_t seed = g_config.archived_used_bytes + prev_dev_sum;
+                    if (seed > 0) g_config.wan_used_bytes = seed;
+                }
+                uint64_t d_wan = d_rx + d_tx;
+                g_config.wan_raw_bytes += d_wan;
+                g_config.wan_used_bytes += scale_delta_bp(d_wan, &s_wan_rem);
+            }
+        }
+    }
+
+    /* Mark flash dirty periodically as traffic accumulates so sudden power loss loses <= 10 min */
+    total_raw_bytes += g_config.wan_used_bytes;
+    if (total_raw_bytes < s_last_saved_raw_bytes) {
+        s_last_saved_raw_bytes = total_raw_bytes;
+    } else if (total_raw_bytes - s_last_saved_raw_bytes >= 1048576ULL) {
+        s_last_saved_raw_bytes = total_raw_bytes;
+        g_flash_dirty = true;
     }
 
     static time_t s_last_hook_check = 0;
@@ -1128,7 +1245,10 @@ void meter_write_ram_json(void) {
         fprintf(fp, "  \"period_days\": %u,\n", (unsigned)g_config.period_days);
         fprintf(fp, "  \"gb_standard\": %u,\n", (unsigned)g_config.gb_standard);
         fprintf(fp, "  \"scale_pct\": %u,\n", (unsigned)g_config.scale_pct);
+        fprintf(fp, "  \"scale_bp\": %u,\n", (unsigned)eff_scale_bp());
         fprintf(fp, "  \"scale_mode\": %u,\n", (unsigned)g_config.scale_mode);
+        fprintf(fp, "  \"wan_raw_bytes\": %llu,\n", (unsigned long long)g_config.wan_raw_bytes);
+        fprintf(fp, "  \"cal_has_base\": %s,\n", g_config.cal_has_base ? "true" : "false");
         fprintf(fp, "  \"wan_down_kbps\": %u,\n", (unsigned)g_config.wan_down_kbps);
         fprintf(fp, "  \"wan_up_kbps\": %u,\n", (unsigned)g_config.wan_up_kbps);
         fprintf(fp, "  \"auto_reboot_enabled\": %s,\n", g_config.auto_reboot_enabled ? "true" : "false");
@@ -1491,6 +1611,8 @@ bool meter_reset_device_usage(const char *mac) {
     if (idx < 0) { pthread_mutex_unlock(&g_lock); return false; }
     g_devices[idx].up_bytes = 0;
     g_devices[idx].down_bytes = 0;
+    s_up_rem[idx] = 0;
+    s_dn_rem[idx] = 0;
     g_devices[idx].alert_flags = 0;
     if (g_devices[idx].auto_blocked) {
         g_devices[idx].blocked = false;
@@ -1509,8 +1631,12 @@ bool meter_delete_device(const char *mac) {
     g_config.archived_used_bytes += g_devices[idx].up_bytes + g_devices[idx].down_bytes;
     for (int i = idx; i + 1 < g_device_count; i++) {
         g_devices[i] = g_devices[i + 1];
+        s_up_rem[i] = s_up_rem[i + 1];
+        s_dn_rem[i] = s_dn_rem[i + 1];
     }
     g_device_count--;
+    s_up_rem[g_device_count] = 0;
+    s_dn_rem[g_device_count] = 0;
     g_fw_dirty = true;
     g_tc_dirty = true;
     g_flash_dirty = true;
@@ -1530,10 +1656,99 @@ void meter_reset_all_usage(void) {
             g_fw_dirty = true;
         }
     }
+    memset(s_up_rem, 0, sizeof(s_up_rem));
+    memset(s_dn_rem, 0, sizeof(s_dn_rem));
+    s_wan_rem = 0;
     g_config.archived_used_bytes = 0;
+    g_config.wan_used_bytes = 0;
+    g_config.wan_raw_bytes = 0;
+    g_config.cal_base_raw = 0;
+    g_config.cal_base_isp = 0;
+    g_config.cal_has_base = 0;
     g_config.main_alert_flags = 0;
     g_flash_dirty = true;
     pthread_mutex_unlock(&g_lock);
+}
+
+void meter_set_scale_bp(uint16_t bp, uint8_t mode, uint16_t gb_std) {
+    pthread_mutex_lock(&g_lock);
+    if (gb_std == 1000 || gb_std == 1024) {
+        g_config.gb_standard = gb_std;
+    }
+    if (bp >= 5000 && bp <= 20000) {
+        g_config.scale_bp = bp;
+        g_config.scale_pct = (uint16_t)((bp + 50U) / 100U);
+    }
+    g_config.scale_mode = mode ? 1 : 0;
+    g_config.scale_migrated = 1;
+    g_flash_dirty = true;
+    pthread_mutex_unlock(&g_lock);
+}
+
+bool meter_sync_isp_usage(uint64_t val_bytes, bool is_remaining, bool auto_cal,
+                          uint16_t *out_new_bp, bool *out_auto_applied,
+                          char *msg_out, size_t msg_sz) {
+    if (out_new_bp) *out_new_bp = 10000;
+    if (out_auto_applied) *out_auto_applied = false;
+    if (msg_out && msg_sz) msg_out[0] = '\0';
+
+    pthread_mutex_lock(&g_lock);
+    uint64_t isp_used = val_bytes;
+    if (is_remaining) {
+        if (g_config.main_quota_bytes == 0) {
+            pthread_mutex_unlock(&g_lock);
+            if (msg_out && msg_sz) snprintf(msg_out, msg_sz, "حدد إجمالي الباقة الرئيسية أولاً للمطابقة بالمتبقي");
+            return false;
+        }
+        isp_used = (g_config.main_quota_bytes > val_bytes) ? (g_config.main_quota_bytes - val_bytes) : 0;
+    }
+
+    const uint64_t MIN_CAL_RAW = 100ULL * 1000ULL * 1000ULL; /* 100 MB minimum span */
+    bool applied = false;
+    if (g_config.cal_has_base && g_config.wan_raw_bytes > g_config.cal_base_raw) {
+        uint64_t d_raw = g_config.wan_raw_bytes - g_config.cal_base_raw;
+        if (d_raw >= MIN_CAL_RAW && isp_used > g_config.cal_base_isp) {
+            uint64_t d_isp = isp_used - g_config.cal_base_isp;
+            uint64_t cbp = (d_isp * 10000ULL + d_raw / 2ULL) / d_raw;
+            if (cbp >= 5000ULL && cbp <= 20000ULL && auto_cal) {
+                g_config.scale_bp = (uint16_t)cbp;
+                g_config.scale_pct = (uint16_t)((cbp + 50ULL) / 100ULL);
+                g_config.scale_mode = 0;
+                applied = true;
+            }
+        }
+    }
+
+    if (isp_used < g_config.wan_used_bytes) {
+        g_config.main_alert_flags = 0;
+    }
+    g_config.wan_used_bytes = isp_used;
+    s_wan_rem = 0;
+    g_config.scale_migrated = 1;
+
+    if (!g_config.cal_has_base || applied ||
+        (g_config.wan_raw_bytes >= g_config.cal_base_raw + MIN_CAL_RAW) ||
+        isp_used < g_config.cal_base_isp) {
+        g_config.cal_base_raw = g_config.wan_raw_bytes;
+        g_config.cal_base_isp = isp_used;
+        g_config.cal_has_base = 1;
+    } else {
+        g_config.cal_base_isp = isp_used;
+    }
+    g_flash_dirty = true;
+
+    uint16_t cur_bp = eff_scale_bp();
+    if (out_new_bp) *out_new_bp = cur_bp;
+    if (out_auto_applied) *out_auto_applied = applied;
+    if (msg_out && msg_sz) {
+        if (applied) {
+            snprintf(msg_out, msg_sz, "تمت المطابقة وحساب نسبة المعايرة تلقائياً: %.2f%%", (double)cur_bp / 100.0);
+        } else {
+            snprintf(msg_out, msg_sz, "تمت مطابقة الاستهلاك وحفظ نقطة المرجع — عند المطابقة القادمة (بعد 100MB+) ستُحسب النسبة تلقائياً");
+        }
+    }
+    pthread_mutex_unlock(&g_lock);
+    return true;
 }
 
 void meter_set_tg_alert_msg(int slot, const char *msg) {

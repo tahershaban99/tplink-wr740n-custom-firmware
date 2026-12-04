@@ -661,8 +661,11 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
               <option value="1000">1000 MB = 1 GB (شركات الاتصالات)</option>
             </select>
           </div>
-          <div class="fg"><label>نسبة المعايرة (%): <b id="qPctLbl">100%</b> (لمطابقة فاتورة الشركة 50% - 200%)</label>
-            <input id="qPct" type="range" min="50" max="200" value="100" style="width:100%" oninput="document.getElementById('qPctLbl').textContent=this.value+'%'">
+          <div class="fg"><label>نسبة المعايرة الدقيقة (%): <b id="qPctLbl">100.00%</b> <small style="color:var(--muted)">(تُطبّق لحظياً على الاستهلاك الجديد بدقة 0.01%)</small></label>
+            <div style="display:flex;gap:8px;align-items:center">
+              <input id="qPct" type="range" min="50" max="200" step="0.05" value="100" style="flex:1" oninput="syncPctUi(this.value)">
+              <input class="inp" id="qPctNum" type="number" min="50" max="200" step="0.01" value="100.00" style="width:92px;text-align:center" oninput="syncPctUi(this.value,true)">
+            </div>
           </div>
           <div class="fg"><label>وضع المعايرة</label>
             <select id="qMode">
@@ -671,6 +674,15 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
             </select>
           </div>
           <button class="btn pri" onclick="saveMeterScale()">حفظ المعايرة</button>
+          <hr style="border:none;border-top:1px solid var(--brd);margin:12px 0">
+          <div class="fg"><label>مطابقة فورية مع تطبيق الشركة (My WE)</label>
+            <div class="grid g2" style="gap:8px">
+              <select id="ispSyncMode"><option value="rem">المتبقي في تطبيق الشركة (GB)</option><option value="used">المستهلك في تطبيق الشركة (GB)</option></select>
+              <input class="inp" id="ispSyncGb" type="number" min="0" step="0.01" placeholder="مثال: 104.95">
+            </div>
+          </div>
+          <div class="fg"><label style="display:flex;align-items:center;gap:6px;font-size:11.5px;cursor:pointer"><input type="checkbox" id="ispAutoCal" checked> حساب نسبة المعايرة تلقائياً من فرق القراءتين</label></div>
+          <button class="btn warn" style="width:100%" onclick="syncIspNow()">🔄 مطابقة مع الشركة الآن</button>
         </div>
       </div>
 
@@ -1302,11 +1314,12 @@ function render(){
   histU.push(tu);if(histU.length>60)histU.shift();
   updateOverview(td, tu, used, mq, onlineCnt);
 
+  const bpStr=((S.scale_bp||((S.scale_pct||100)*100))/100).toFixed(2);
   if(!formInit){
     formInit=true;
     $('qMainGb').value=(mq>0)?(mq/gbUnit()).toFixed(2):0;
     $('qStart').value=S.start_date||'';$('qEnd').value=S.end_date||'';$('qDays').value=S.period_days||30;
-    $('qStd').value=S.gb_standard||1024;$('qPct').value=S.scale_pct||100;$('qPctLbl').textContent=(S.scale_pct||100)+'%';
+    $('qStd').value=S.gb_standard||1024;$('qPct').value=bpStr;$('qPctNum').value=bpStr;$('qPctLbl').textContent=bpStr+'%';
     $('qMode').value=S.scale_mode||0;
     $('qWanD').value=S.wan_down_kbps?(S.wan_down_kbps/1000):0;
     $('qWanU').value=S.wan_up_kbps?(S.wan_up_kbps/1000):0;
@@ -1320,6 +1333,13 @@ function render(){
     $('unUp').value=S.unassigned_up_kbps?(S.unassigned_up_kbps/1000):0;
     $('rbEn').checked=!!S.auto_reboot_enabled;$('rbHr').value=S.auto_reboot_hour??4;$('rbMn').value=S.auto_reboot_min??0;$('rbTz').value=S.auto_reboot_tz??2;
     $('otaVerUrl').value=S.ota_version_url||'';
+  } else {
+    const ae=document.activeElement;
+    if(ae!==$('qStd')&&ae!==$('qPct')&&ae!==$('qPctNum')&&ae!==$('qMode')){
+      $('qStd').value=S.gb_standard||1024;
+      $('qPct').value=bpStr;$('qPctNum').value=bpStr;$('qPctLbl').textContent=bpStr+'%';
+      $('qMode').value=S.scale_mode||0;
+    }
   }
   if(!alertsInit){alertsInit=true; buildAlertEditors(false);}
 
@@ -1734,10 +1754,28 @@ async function saveMainQuota(){
   if(!r||!r.ok){toast((r&&(r.msg||r.error))||'فشل حفظ الباقة الرئيسية');return;}
   toast('تم حفظ الباقة الرئيسية وإعدادات السرعة');poll();
 }
+function syncPctUi(val,fromNum){
+  let v=parseFloat(val);
+  if(isNaN(v))return;
+  if(!fromNum){$('qPctNum').value=v.toFixed(2);}
+  else{let c=Math.min(200,Math.max(50,v));$('qPct').value=c;}
+  $('qPctLbl').textContent=Math.min(200,Math.max(50,v)).toFixed(2)+'%';
+}
 async function saveMeterScale(){
-  const r=await api('meter_scale',{gb_standard:parseInt($('qStd').value),scale_pct:parseInt($('qPct').value),scale_mode:parseInt($('qMode').value)});
+  let pct=parseFloat($('qPctNum').value);
+  if(isNaN(pct))pct=100;
+  pct=Math.min(200,Math.max(50,pct));
+  const r=await api('meter_scale',{gb_standard:parseInt($('qStd').value),scale_bp:Math.round(pct*100),scale_pct:Math.round(pct),scale_mode:parseInt($('qMode').value)});
   if(!r||!r.ok){toast((r&&(r.msg||r.error))||'فشل حفظ المعايرة');return;}
-  toast('تم حفظ المعايرة');poll();
+  toast('تم حفظ المعايرة ('+pct.toFixed(2)+'%)');poll();
+}
+async function syncIspNow(){
+  const val=parseFloat($('ispSyncGb').value);
+  if(isNaN(val)||val<0){toast('أدخل قيمة صحيحة بالجيجابايت');return;}
+  const r=await api('meter_isp_sync',{val_bytes:Math.round(val*gbUnit()),is_remaining:$('ispSyncMode').value==='rem',auto_calibrate:$('ispAutoCal').checked});
+  if(!r||!r.ok){toast((r&&(r.msg||r.error))||'فشل المطابقة مع الشركة');return;}
+  $('ispSyncGb').value='';
+  toast(r.msg||'تمت المطابقة بنجاح');await poll();
 }
 function checkUserOverageToast(cid){
   if(!cid||!S||!S.tg_user_quotas)return;

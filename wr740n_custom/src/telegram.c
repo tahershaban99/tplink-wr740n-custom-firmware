@@ -86,7 +86,9 @@ typedef enum {
     PEND_UNASSIGNED_CFG,
     PEND_ADMIN_TGU_ADD,
     PEND_ADMIN_TGU_NAME,
-    PEND_ADMIN_TGU_QUOTA
+    PEND_ADMIN_TGU_QUOTA,
+    PEND_SCALE_PCT,
+    PEND_ISP_SYNC
 } pend_kind_t;
 
 typedef struct {
@@ -1995,22 +1997,35 @@ static void send_admin_wan_menu(const char *chat_id, int64_t edit_msg_id) {
 
 static void send_admin_scale_menu(const char *chat_id, int64_t edit_msg_id) {
     pthread_mutex_lock(&g_lock);
-    uint16_t spct = g_config.scale_pct ? g_config.scale_pct : 100;
+    uint16_t sbp = g_config.scale_bp ? g_config.scale_bp : (uint16_t)((g_config.scale_pct ? g_config.scale_pct : 100U) * 100U);
+    uint8_t smode = g_config.scale_mode;
     uint16_t gbs = g_config.gb_standard ? g_config.gb_standard : 1024;
+    uint64_t used = meter_total_used_bytes();
+    uint64_t mq = g_config.main_quota_bytes;
     pthread_mutex_unlock(&g_lock);
 
-    char msg[320], kb[640];
+    char ustr[32], rstr[32];
+    fmt_bytes(used, ustr, sizeof(ustr));
+    if (mq > 0) fmt_bytes((mq > used) ? (mq - used) : 0, rstr, sizeof(rstr));
+    else snprintf(rstr, sizeof(rstr), "مفتوحة");
+
+    char msg[512], kb[896];
     snprintf(msg, sizeof(msg),
              "⚖️ <b>معايرة عداد الباقة:</b>\n\n"
-             "• <b>نسبة التعديل:</b> %u%%\n"
+             "• <b>نسبة المعايرة:</b> %.2f%% (%s)\n"
+             "• <b>المستهلك الحالي:</b> %s\n"
+             "• <b>المتبقي:</b> %s\n"
              "• <b>معيار الجيجابايت:</b> %u (%s)",
-             (unsigned)spct, (unsigned)gbs, (gbs == 1000) ? "عشري 1000" : "ثنائي 1024");
+             (double)sbp / 100.0, (smode == 0) ? "مفعلة" : "متوقفة - خام 100%",
+             ustr, rstr, (unsigned)gbs, (gbs == 1000) ? "عشري 1000" : "ثنائي 1024");
     snprintf(kb, sizeof(kb),
              "{\"inline_keyboard\":["
-             "[{\"text\":\"95%%\",\"callback_data\":\"sscale:95\"},"
-             "{\"text\":\"100%%\",\"callback_data\":\"sscale:100\"},"
-             "{\"text\":\"105%%\",\"callback_data\":\"sscale:105\"},"
-             "{\"text\":\"110%%\",\"callback_data\":\"sscale:110\"}],"
+             "[{\"text\":\"100%%\",\"callback_data\":\"sscale:100\"},"
+             "{\"text\":\"102%%\",\"callback_data\":\"sscale:102\"},"
+             "{\"text\":\"103%%\",\"callback_data\":\"sscale:103\"},"
+             "{\"text\":\"✏️ نسبة مخصصة\",\"callback_data\":\"pscale\"}],"
+             "[{\"text\":\"🔄 مطابقة بالمتبقي\",\"callback_data\":\"psync_rem\"},"
+             "{\"text\":\"📊 مطابقة بالمستهلك\",\"callback_data\":\"psync_used\"}],"
              "[{\"text\":\"🔄 تبديل معيار GB (%u)\",\"callback_data\":\"sgb_tog\"}],"
              "[{\"text\":\"🔙 رجوع للباقة\",\"callback_data\":\"adm_quota\"},"
              "{\"text\":\"🏠 الرئيسية\",\"callback_data\":\"adm_home\"}]"
@@ -3249,6 +3264,39 @@ static void handle_pending_input(const char *chat_id, pend_kind_t kind, const ch
         } else {
             telegram_send_message(chat_id, "⚠️ تعذر تفعيل VIP لهذا الجهاز.", TG_USER_KEYBOARD);
         }
+    } else if (kind == PEND_SCALE_PCT) {
+        double val = atof(s);
+        if (val < 50.0 || val > 200.0) {
+            telegram_send_message(chat_id, "⚠️ أرسل نسبة صحيحة بين <code>50</code> و<code>200</code> (مثال: <code>102.35</code>).", NULL);
+            return;
+        }
+        uint16_t bp = (uint16_t)(val * 100.0 + 0.5);
+        meter_set_scale_bp(bp, 0, g_config.gb_standard);
+        meter_save_all();
+        meter_write_ram_json();
+        send_admin_scale_menu(chat_id, 0);
+    } else if (kind == PEND_ISP_SYNC) {
+        double gb = atof(s);
+        if (gb < 0.0) {
+            telegram_send_message(chat_id, "⚠️ أرسل قيمة صحيحة بالجيجابايت (مثال: <code>104.95</code>).", NULL);
+            return;
+        }
+        uint64_t unit = (g_config.gb_standard == 1000) ? 1000000000ULL : 1073741824ULL;
+        uint64_t bytes = (uint64_t)(gb * (double)unit + 0.5);
+        bool is_rem = (strcmp(mac, "rem") == 0);
+        char rmsg[256] = {0};
+        if (!meter_sync_isp_usage(bytes, is_rem, true, NULL, NULL, rmsg, sizeof(rmsg))) {
+            char em[300];
+            snprintf(em, sizeof(em), "⚠️ %s", rmsg[0] ? rmsg : "تعذر المطابقة");
+            telegram_send_message(chat_id, em, NULL);
+            return;
+        }
+        meter_save_all();
+        meter_write_ram_json();
+        char okm[320];
+        snprintf(okm, sizeof(okm), "✅ %s", rmsg);
+        telegram_send_message(chat_id, okm, NULL);
+        send_admin_scale_menu(chat_id, 0);
     } else if (kind == PEND_WAN_SPD) {
         double dl_m = 0, ul_m = -1;
         int n = sscanf(s, "%lf %lf", &dl_m, &ul_m);
@@ -3637,13 +3685,20 @@ static bool handle_callback_admin(const char *cb_id, const char *chat_id, int64_
     } else if (strncmp(data, "sscale:", 7) == 0) {
         int pct = atoi(data + 7);
         if (pct >= 50 && pct <= 200) {
-            pthread_mutex_lock(&g_lock);
-            g_config.scale_pct = (uint16_t)pct;
-            pthread_mutex_unlock(&g_lock);
+            meter_set_scale_bp((uint16_t)(pct * 100), 0, g_config.gb_standard);
             meter_save_all();
             meter_write_ram_json();
             send_admin_scale_menu(chat_id, msg_id);
         }
+    } else if (strcmp(data, "pscale") == 0) {
+        pend_set(chat_id, PEND_SCALE_PCT, "");
+        send_prompt_msg(chat_id, msg_id, "✏️ أرسل نسبة المعايرة المطلوبة بدقة (من 50 إلى 200، مثال: <code>102.35</code>):");
+    } else if (strcmp(data, "psync_rem") == 0) {
+        pend_set(chat_id, PEND_ISP_SYNC, "rem");
+        send_prompt_msg(chat_id, msg_id, "🔄 أرسل <b>المتبقي</b> لديك الآن في تطبيق الشركة بالجيجابايت (مثال: <code>104.95</code>):");
+    } else if (strcmp(data, "psync_used") == 0) {
+        pend_set(chat_id, PEND_ISP_SYNC, "used");
+        send_prompt_msg(chat_id, msg_id, "📊 أرسل <b>المستهلك</b> لديك الآن في تطبيق الشركة بالجيجابايت (مثال: <code>333.25</code>):");
     } else if (strcmp(data, "sgb_tog") == 0) {
         pthread_mutex_lock(&g_lock);
         g_config.gb_standard = (g_config.gb_standard == 1000) ? 1024 : 1000;

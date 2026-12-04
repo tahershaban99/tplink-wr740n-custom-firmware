@@ -28,6 +28,10 @@ void meter_write_ram_json(void);
 
 uint64_t meter_scaled_bytes(uint64_t raw);
 uint64_t meter_total_used_bytes(void);
+void meter_set_scale_bp(uint16_t bp, uint8_t mode, uint16_t gb_std);
+bool meter_sync_isp_usage(uint64_t val_bytes, bool is_remaining, bool auto_cal,
+                          uint16_t *out_new_bp, bool *out_auto_applied,
+                          char *msg_out, size_t msg_sz);
 
 int meter_find_by_mac(const char *mac);
 int meter_find_by_ip(const char *ip);

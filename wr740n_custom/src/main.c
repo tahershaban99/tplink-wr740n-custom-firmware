@@ -200,15 +200,41 @@ static void process_ctrl_json(const char *req, char *resp, size_t resp_sz) {
         meter_write_ram_json();
         reply_save_result(resp, resp_sz, saved);
     } else if (strcmp(action, "meter_scale") == 0) {
-        uint64_t gbs = 1024, pct = 100, mode = 0;
-        pthread_mutex_lock(&g_lock);
-        if (json_get_u64(req, "gb_standard", &gbs) && (gbs == 1000 || gbs == 1024)) g_config.gb_standard = (uint16_t)gbs;
-        if (json_get_u64(req, "scale_pct", &pct) && pct >= 50 && pct <= 200) g_config.scale_pct = (uint16_t)pct;
-        if (json_get_u64(req, "scale_mode", &mode)) g_config.scale_mode = (uint8_t)mode;
-        pthread_mutex_unlock(&g_lock);
+        uint64_t gbs = g_config.gb_standard, pct = 100, bp = 0, mode = 0;
+        bool has_bp = json_get_u64(req, "scale_bp", &bp);
+        bool has_pct = json_get_u64(req, "scale_pct", &pct);
+        json_get_u64(req, "gb_standard", &gbs);
+        json_get_u64(req, "scale_mode", &mode);
+        uint16_t final_bp = 0;
+        if (has_bp && bp >= 5000 && bp <= 20000) final_bp = (uint16_t)bp;
+        else if (has_pct && pct >= 50 && pct <= 200) final_bp = (uint16_t)(pct * 100ULL);
+        meter_set_scale_bp(final_bp, (uint8_t)mode, (uint16_t)gbs);
         bool saved = meter_save_all();
         meter_write_ram_json();
         reply_save_result(resp, resp_sz, saved);
+    } else if (strcmp(action, "meter_isp_sync") == 0) {
+        uint64_t val_b = 0;
+        bool is_rem = false, auto_cal = true;
+        json_get_u64(req, "val_bytes", &val_b);
+        json_get_bool(req, "is_remaining", &is_rem);
+        json_get_bool(req, "auto_calibrate", &auto_cal);
+        uint16_t new_bp = 10000;
+        bool auto_app = false;
+        char msg[256] = {0}, esc_msg[512] = {0};
+        if (!meter_sync_isp_usage(val_b, is_rem, auto_cal, &new_bp, &auto_app, msg, sizeof(msg))) {
+            json_escape(msg, esc_msg, sizeof(esc_msg));
+            snprintf(resp, resp_sz, "{\"ok\":false,\"msg\":\"%s\"}", esc_msg);
+        } else {
+            bool saved = meter_save_all();
+            meter_write_ram_json();
+            if (!saved) {
+                reply_save_result(resp, resp_sz, false);
+            } else {
+                json_escape(msg, esc_msg, sizeof(esc_msg));
+                snprintf(resp, resp_sz, "{\"ok\":true,\"scale_bp\":%u,\"auto_applied\":%s,\"msg\":\"%s\"}",
+                         (unsigned)new_bp, auto_app ? "true" : "false", esc_msg);
+            }
+        }
     } else if (strcmp(action, "meter_reset_all") == 0) {
         meter_reset_all_usage();
         bool saved = meter_save_all();

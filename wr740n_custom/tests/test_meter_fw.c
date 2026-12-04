@@ -348,12 +348,57 @@ static void test_ipv6_neigh_does_not_overwrite_ipv4(void) {
     printf("[PASS] test_ipv6_neigh_does_not_overwrite_ipv4\n");
 }
 
+static void test_vip_counting_wan_total_and_fractional_scale(void) {
+    system("rm -rf /tmp/rmeter_test_fw_flash");
+    setenv("RMETER_FLASH_DIR", "/tmp/rmeter_test_fw_flash", 1);
+    meter_init();
+    snprintf(g_wan_if, sizeof(g_wan_if), "eth1");
+    snprintf(g_lan_if, sizeof(g_lan_if), "br-lan");
+    meter_set_scale_bp(10235, 0, 1000); /* 102.35% */
+
+    s_dl_cnt = s_ul_cnt = 0;
+    s_cmd_cnt = 0;
+    s_mock_delay_ms = 0;
+    s_mock_neigh = "192.168.1.77 lladdr aa:bb:cc:dd:ee:77 REACHABLE\n";
+    s_mock_rx = 1000000ULL;
+    s_mock_tx = 500000ULL;
+    meter_tick(2.0);
+    assert(g_device_count == 1);
+    g_devices[0].gaming_mode = true;
+    g_devices[0].cap_down_kbps = 5000;
+    assert(strcmp(g_devices[0].ip, "192.168.1.77") == 0);
+
+    /* Ensure no tc -s class show is invoked by fw_read_counters */
+    for (int i = 0; i < s_cmd_cnt; i++) {
+        assert(strstr(s_cmds[i], "tc -s class show") == NULL);
+    }
+
+    /* Simulate 100 small 1000-byte DL packets (tests remainder preservation at 102.35% -> 1023.5/pkt)
+       plus extra 50,000 bytes of router-own WAN traffic (e.g. DNS/Telegram) */
+    for (int step = 0; step < 10; step++) {
+        for (int k = 0; k < s_dl_cnt; k++) {
+            if (strcmp(s_dl_ips[k], "192.168.1.77") == 0) s_dl_bytes[k] += 10000ULL;
+        }
+        s_mock_rx += 15000ULL; /* 10,000 device + 5,000 router-own */
+        meter_tick(2.0);
+    }
+
+    /* 100,000 raw * 102.35% = 102,350 exact (no truncation loss) */
+    assert(g_devices[0].down_bytes == 102350ULL);
+    /* 150,000 raw WAN * 102.35% = 153,525 exact */
+    assert(meter_total_used_bytes() == 153525ULL);
+    s_mock_neigh = NULL;
+
+    printf("[PASS] test_vip_counting_wan_total_and_fractional_scale\n");
+}
+
 int main(void) {
     test_htb_global_and_headroom();
     test_ipt_ip_reuse_and_no_fork_storm();
     test_monotonic_speed_and_dirty_flash();
     test_wifi_immediate_disconnect_and_wired_timeout();
     test_ipv6_neigh_does_not_overwrite_ipv4();
+    test_vip_counting_wan_total_and_fractional_scale();
     printf("ALL test_meter_fw PASSED!\n");
     return 0;
 }

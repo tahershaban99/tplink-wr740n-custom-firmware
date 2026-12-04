@@ -77,12 +77,11 @@ static void test_meter_scaling_and_quota(void) {
     g_devices[0].quota_bytes = 1024ULL * 1024ULL * 1024ULL;
 
     assert(meter_scaled_bytes(1000) == 1000);
-    g_config.scale_pct = 120;
-    assert(meter_scaled_bytes(1000) == 1200);
-    g_config.scale_mode = 1;
-    assert(meter_scaled_bytes(1000) == 1000);
-    g_config.scale_mode = 0;
-    g_config.scale_pct = 100;
+    meter_set_scale_bp(12000, 0, 1024);
+    assert(g_config.scale_bp == 12000 && g_config.scale_pct == 120);
+    /* Non-retroactive: already-stored device bytes are not retroactively inflated */
+    assert(meter_total_used_bytes() == 1024ULL * 1024ULL * 1024ULL);
+    meter_set_scale_bp(10000, 0, 1024);
 
     assert(meter_find_by_mac_or_ip("11:22:33:44:55:66") == 0);
     assert(meter_find_by_mac_or_ip("192.168.1.50") == 0);
@@ -324,6 +323,45 @@ static void test_tg_user_quotas_and_unassigned_policy(void) {
     printf("[PASS] test_tg_user_quotas_and_unassigned_policy\n");
 }
 
+static void test_legacy_migration_and_two_point_isp_sync(void) {
+    system("rm -rf /tmp/rmeter_test_flash && mkdir -p /tmp/rmeter_test_flash");
+    FILE *fc = fopen("/tmp/rmeter_test_flash/config.conf", "w");
+    assert(fc != NULL);
+    fprintf(fc, "main_quota_bytes=438200000000\narchived_used_bytes=1000000\ngb_standard=1000\nscale_pct=114\nscale_mode=0\n");
+    fclose(fc);
+    FILE *fd = fopen("/tmp/rmeter_test_flash/devices.db", "w");
+    assert(fd != NULL);
+    fprintf(fd, "AA:BB:CC:DD:EE:01||Phone|100000000|200000000|0|0|0|0|0|1|0||0\n");
+    fclose(fd);
+
+    meter_init();
+    assert(g_config.scale_migrated == 1);
+    assert(g_config.scale_bp == 10000 && g_config.scale_pct == 100 && g_config.scale_mode == 0);
+    assert(g_config.archived_used_bytes == 1140000ULL);
+    assert(g_devices[0].up_bytes == 114000000ULL && g_devices[0].down_bytes == 228000000ULL);
+    assert(meter_total_used_bytes() == 343140000ULL);
+
+    /* Two-point ISP sync: checkpoint 1 via Remaining GB */
+    char msg[256] = {0};
+    uint16_t out_bp = 0;
+    bool auto_app = false;
+    /* Main quota = 438.2 GB, remaining = 104.95 GB -> isp_used = 333.25 GB */
+    assert(meter_sync_isp_usage(104950000000ULL, true, true, &out_bp, &auto_app, msg, sizeof(msg)));
+    assert(!auto_app && g_config.cal_has_base == 1);
+    assert(meter_total_used_bytes() == 333250000000ULL);
+
+    /* Simulate +200 MB raw WAN traffic, then ISP says Used = 333.4547 GB (+204.7 MB -> 102.35%) */
+    pthread_mutex_lock(&g_lock);
+    g_config.wan_raw_bytes += 200000000ULL;
+    pthread_mutex_unlock(&g_lock);
+    assert(meter_sync_isp_usage(333454700000ULL, false, true, &out_bp, &auto_app, msg, sizeof(msg)));
+    assert(auto_app == true);
+    assert(out_bp == 10235 && g_config.scale_bp == 10235 && g_config.scale_pct == 102);
+    assert(meter_total_used_bytes() == 333454700000ULL);
+
+    printf("[PASS] test_legacy_migration_and_two_point_isp_sync\n");
+}
+
 int main(void) {
     setenv("RMETER_FLASH_DIR", "/tmp/rmeter_test_flash", 1);
     test_json_util();
@@ -332,6 +370,7 @@ int main(void) {
     test_meter_save_all_snapshot_concurrent();
     test_regression_fixes();
     test_tg_user_quotas_and_unassigned_policy();
+    test_legacy_migration_and_two_point_isp_sync();
     printf("ALL UNIT TESTS PASSED\n");
     return 0;
 }

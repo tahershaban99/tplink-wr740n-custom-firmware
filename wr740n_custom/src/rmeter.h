@@ -40,8 +40,6 @@ typedef struct {
 
     uint64_t prev_ipt_up;      /* last raw iptables byte counter */
     uint64_t prev_ipt_down;    /* last raw iptables byte counter */
-    uint64_t prev_tc_up;       /* last raw tc class Sent bytes */
-    uint64_t prev_tc_down;     /* last raw tc class Sent bytes */
     char ipt_ip[16];           /* IP currently ensured in RMETER_DL/UL */
 
     bool online;
@@ -91,6 +89,13 @@ typedef struct {
     uint64_t unassigned_quota_bytes;
     uint32_t unassigned_down_kbps;
     uint32_t unassigned_up_kbps;
+    uint64_t wan_used_bytes;   /* cumulative calibrated WAN rx+tx bytes */
+    uint64_t wan_raw_bytes;    /* cumulative unscaled WAN rx+tx bytes since reset */
+    uint64_t cal_base_raw;     /* wan_raw_bytes at last ISP sync checkpoint */
+    uint64_t cal_base_isp;     /* ISP used bytes at last ISP sync checkpoint */
+    uint16_t scale_bp;         /* 5000..20000 basis points (10000 = 100.00%) */
+    uint8_t  scale_migrated;   /* 1 once legacy retroactive db migrated */
+    uint8_t  cal_has_base;     /* 1 if cal_base_raw/isp checkpoint is valid */
     char tg_alert_msgs[RMETER_MAX_THRESHOLDS][256];
 } rmeter_config_t;
 

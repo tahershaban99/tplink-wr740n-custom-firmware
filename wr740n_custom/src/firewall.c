@@ -142,8 +142,6 @@ void fw_ensure_device_rules(rmeter_device_t *devs, int count) {
             devs[i].ipt_ip[0] = '\0';
             devs[i].prev_ipt_down = 0;
             devs[i].prev_ipt_up = 0;
-            devs[i].prev_tc_down = 0;
-            devs[i].prev_tc_up = 0;
         }
         if (!valid) continue;
         if (strcmp(devs[i].ipt_ip, devs[i].ip) == 0) continue;
@@ -160,31 +158,21 @@ void fw_ensure_device_rules(rmeter_device_t *devs, int count) {
         snprintf(devs[i].ipt_ip, sizeof(devs[i].ipt_ip), "%s", devs[i].ip);
         devs[i].prev_ipt_down = 0;
         devs[i].prev_ipt_up = 0;
-        devs[i].prev_tc_down = 0;
-        devs[i].prev_tc_up = 0;
     }
 }
 
 void fw_read_counters_stream(rmeter_device_t *devs, int count, FILE *fp) {
     bool dl_ok = false, ul_ok = false;
     int n_devs = (count > RMETER_MAX_DEVICES) ? RMETER_MAX_DEVICES : count;
-    uint64_t ipt_du[RMETER_MAX_DEVICES] = {0};
-    uint64_t ipt_dd[RMETER_MAX_DEVICES] = {0};
-    uint64_t tc_dl_bytes[RMETER_MAX_DEVICES] = {0};
-    uint64_t tc_ul_bytes[RMETER_MAX_DEVICES] = {0};
-    bool tc_dl_ok[RMETER_MAX_DEVICES] = {false};
-    bool tc_ul_ok[RMETER_MAX_DEVICES] = {false};
 
-    enum { MODE_NONE = 0, MODE_IPT_DL, MODE_IPT_UL, MODE_TC_DL, MODE_TC_UL } mode = MODE_NONE;
-    int tc_cur_idx = -1;
+    enum { MODE_NONE = 0, MODE_IPT_DL, MODE_IPT_UL } mode = MODE_NONE;
 
     if (fp && n_devs > 0) {
         char line[512];
         while (fgets(line, sizeof(line), fp)) {
-            if (strncmp(line, "Chain RMETER_DL", 15) == 0) { mode = MODE_IPT_DL; tc_cur_idx = -1; continue; }
-            if (strncmp(line, "Chain RMETER_UL", 15) == 0) { mode = MODE_IPT_UL; tc_cur_idx = -1; continue; }
-            if (strncmp(line, "__RMETER_TC_DL__", 16) == 0) { mode = MODE_TC_DL; tc_cur_idx = -1; continue; }
-            if (strncmp(line, "__RMETER_TC_UL__", 16) == 0) { mode = MODE_TC_UL; tc_cur_idx = -1; continue; }
+            if (strncmp(line, "Chain RMETER_DL", 15) == 0) { mode = MODE_IPT_DL; continue; }
+            if (strncmp(line, "Chain RMETER_UL", 15) == 0) { mode = MODE_IPT_UL; continue; }
+            if (strncmp(line, "__RMETER_TC_", 12) == 0) { mode = MODE_NONE; continue; }
 
             if (mode == MODE_IPT_DL || mode == MODE_IPT_UL) {
                 if (strncmp(line, "Chain ", 6) == 0 || strstr(line, "pkts")) continue;
@@ -208,64 +196,15 @@ void fw_read_counters_stream(rmeter_device_t *devs, int count, FILE *fp) {
                 if (match >= 0) {
                     if (is_src) {
                         uint64_t du = (bytes >= devs[match].prev_ipt_up) ? (bytes - devs[match].prev_ipt_up) : bytes;
-                        ipt_du[match] += du;
+                        devs[match].up_bytes += du;
                         devs[match].prev_ipt_up = bytes;
                     } else {
                         uint64_t dd = (bytes >= devs[match].prev_ipt_down) ? (bytes - devs[match].prev_ipt_down) : bytes;
-                        ipt_dd[match] += dd;
+                        devs[match].down_bytes += dd;
                         devs[match].prev_ipt_down = bytes;
                     }
                 }
-            } else if (mode == MODE_TC_DL || mode == MODE_TC_UL) {
-                if (strncmp(line, "class htb ", 10) == 0) {
-                    int major = 0;
-                    unsigned int cid = 0;
-                    tc_cur_idx = -1;
-                    if (sscanf(line + 10, "%d:%x", &major, &cid) == 2 &&
-                        cid >= 0x10U && (int)(cid - 0x10U) < n_devs) {
-                        int expected_major = (mode == MODE_TC_DL) ? 1 : 2;
-                        if (major == expected_major) {
-                            tc_cur_idx = (int)(cid - 0x10U);
-                        }
-                    }
-                } else if (tc_cur_idx >= 0) {
-                    const char *p = line;
-                    while (*p == ' ' || *p == '\t') p++;
-                    unsigned long long sent_bytes = 0;
-                    if (sscanf(p, "Sent %llu bytes", &sent_bytes) == 1) {
-                        if (mode == MODE_TC_DL) {
-                            tc_dl_bytes[tc_cur_idx] = sent_bytes;
-                            tc_dl_ok[tc_cur_idx] = true;
-                        } else {
-                            tc_ul_bytes[tc_cur_idx] = sent_bytes;
-                            tc_ul_ok[tc_cur_idx] = true;
-                        }
-                        tc_cur_idx = -1;
-                    }
-                }
             }
-        }
-    }
-
-    for (int i = 0; i < n_devs; i++) {
-        /* Prefer post-shaping tc HTB Sent bytes when an active device class exists,
-           so packets dropped by tc are not counted in speed or quota. */
-        if (tc_ul_ok[i]) {
-            uint64_t du = (tc_ul_bytes[i] >= devs[i].prev_tc_up) ? (tc_ul_bytes[i] - devs[i].prev_tc_up) : tc_ul_bytes[i];
-            devs[i].prev_tc_up = tc_ul_bytes[i];
-            devs[i].up_bytes += du;
-        } else {
-            devs[i].prev_tc_up = 0;
-            devs[i].up_bytes += ipt_du[i];
-        }
-
-        if (tc_dl_ok[i]) {
-            uint64_t dd = (tc_dl_bytes[i] >= devs[i].prev_tc_down) ? (tc_dl_bytes[i] - devs[i].prev_tc_down) : tc_dl_bytes[i];
-            devs[i].prev_tc_down = tc_dl_bytes[i];
-            devs[i].down_bytes += dd;
-        } else {
-            devs[i].prev_tc_down = 0;
-            devs[i].down_bytes += ipt_dd[i];
         }
     }
 
@@ -279,15 +218,9 @@ void fw_read_counters_stream(rmeter_device_t *devs, int count, FILE *fp) {
 }
 
 void fw_read_counters(rmeter_device_t *devs, int count, const char *lan_if, const char *wan_if) {
-    char cmd[384];
-    snprintf(cmd, sizeof(cmd),
-             "iptables -L RMETER_DL -v -n -x 2>/dev/null; "
-             "iptables -L RMETER_UL -v -n -x 2>/dev/null; "
-             "echo __RMETER_TC_DL__; tc -s class show dev %s 2>/dev/null; "
-             "echo __RMETER_TC_UL__; tc -s class show dev %s 2>/dev/null",
-             (lan_if && lan_if[0]) ? lan_if : "br-lan",
-             (wan_if && wan_if[0]) ? wan_if : "eth1");
-    FILE *fp = popen(cmd, "r");
+    (void)lan_if;
+    (void)wan_if;
+    FILE *fp = popen("iptables -L RMETER_DL -v -n -x 2>/dev/null; iptables -L RMETER_UL -v -n -x 2>/dev/null", "r");
     fw_read_counters_stream(devs, count, fp);
     if (fp) pclose(fp);
 }
