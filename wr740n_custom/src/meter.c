@@ -683,11 +683,14 @@ static bool read_sys_u64(const char *path, uint64_t *out) {
 
 static bool s_iw_ok = false;
 static bool s_wifi_seen[RMETER_MAX_DEVICES];
+static bool s_lan_neigh_seen[RMETER_MAX_DEVICES];
 static time_t s_last_arp_probe[RMETER_MAX_DEVICES];
+static time_t s_wifi_left_at[RMETER_MAX_DEVICES];
 
 static void discover_clients(time_t now) {
     s_iw_ok = false;
     memset(s_wifi_seen, 0, sizeof(s_wifi_seen));
+    memset(s_lan_neigh_seen, 0, sizeof(s_lan_neigh_seen));
 
     /* 1. /tmp/dhcp.leases: expiry mac ip name clientid (metadata/IP only, not live presence) */
     FILE *fp = fopen("/tmp/dhcp.leases", "r");
@@ -723,10 +726,13 @@ static void discover_clients(time_t now) {
             }
             if (tok) sscanf(tok + 1, "%31s", state);
             int idx = ensure_device(mac, ip, NULL);
-            if (idx >= 0 && !g_devices[idx].is_wifi) {
+            if (idx >= 0) {
                 if (strcmp(state, "REACHABLE") == 0 || strcmp(state, "PERMANENT") == 0) {
-                    if (!g_devices[idx].online || g_devices[idx].connected_at == 0) g_devices[idx].connected_at = now;
-                    g_devices[idx].last_seen = now;
+                    s_lan_neigh_seen[idx] = true;
+                    if (!g_devices[idx].is_wifi) {
+                        if (!g_devices[idx].online || g_devices[idx].connected_at == 0) g_devices[idx].connected_at = now;
+                        g_devices[idx].last_seen = now;
+                    }
                 }
             }
         }
@@ -744,9 +750,12 @@ static void discover_clients(time_t now) {
                 if (sscanf(line, "%31s %15s %15s %31s %15s %31s", ip, hw, flags, mac, mask, dev) == 6) {
                     if (strcmp(dev, g_lan_if) == 0 && strcmp(flags, "0x0") != 0) {
                         int idx = ensure_device(mac, ip, NULL);
-                        if (idx >= 0 && !g_devices[idx].is_wifi) {
-                            if (!g_devices[idx].online || g_devices[idx].connected_at == 0) g_devices[idx].connected_at = now;
-                            g_devices[idx].last_seen = now;
+                        if (idx >= 0) {
+                            s_lan_neigh_seen[idx] = true;
+                            if (!g_devices[idx].is_wifi) {
+                                if (!g_devices[idx].online || g_devices[idx].connected_at == 0) g_devices[idx].connected_at = now;
+                                g_devices[idx].last_seen = now;
+                            }
                         }
                     }
                 }
@@ -767,6 +776,7 @@ static void discover_clients(time_t now) {
                 if (idx >= 0) {
                     g_devices[idx].is_wifi = true;
                     s_wifi_seen[idx] = true;
+                    s_wifi_left_at[idx] = 0;
                     if (!g_devices[idx].online || g_devices[idx].connected_at == 0) g_devices[idx].connected_at = now;
                     g_devices[idx].last_seen = now;
                 }
@@ -836,7 +846,7 @@ void meter_tick(double dt_sec) {
     }
 
     uint64_t ipt_now_ns = monotonic_ns();
-    fw_read_counters(g_devices, g_device_count);
+    fw_read_counters(g_devices, g_device_count, g_lan_if, g_wan_if);
     double ipt_dt = (s_prev_ipt_ns > 0 && ipt_now_ns > s_prev_ipt_ns)
                         ? ((double)(ipt_now_ns - s_prev_ipt_ns) / 1e9)
                         : dt_sec;
@@ -862,7 +872,19 @@ void meter_tick(double dt_sec) {
             g_flash_dirty = true;
         }
 
-        if ((du > 0 || dd > 0) && !(g_devices[i].is_wifi && s_iw_ok && !s_wifi_seen[i])) {
+        if (g_devices[i].is_wifi && s_iw_ok && !s_wifi_seen[i]) {
+            /* Device left wlan0: keep instant-offline on disconnect, but allow transition
+             * to LAN/downstream-AP if traffic or REACHABLE neigh appears afterward. */
+            if (s_wifi_left_at[i] == 0) s_wifi_left_at[i] = now;
+            bool roamed_traffic = (du > 0 || dd > 0) && (now > s_wifi_left_at[i]);
+            bool roamed_neigh = s_lan_neigh_seen[i] && ((now - s_wifi_left_at[i]) >= 5);
+            if (roamed_traffic || roamed_neigh) {
+                g_devices[i].is_wifi = false;
+                s_wifi_left_at[i] = 0;
+                if (!g_devices[i].online || g_devices[i].connected_at == 0) g_devices[i].connected_at = now;
+                g_devices[i].last_seen = now;
+            }
+        } else if ((du > 0 || dd > 0)) {
             if (!g_devices[i].online || g_devices[i].connected_at == 0) g_devices[i].connected_at = now;
             g_devices[i].last_seen = now;
         }

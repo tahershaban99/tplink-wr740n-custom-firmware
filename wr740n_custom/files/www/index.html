@@ -310,9 +310,9 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
   <div class="logo" style="margin:0 auto 10px;width:44px;height:44px;font-size:18px">R</div>
   <h2 style="margin-bottom:4px;font-size:16px">RouterMeter OS</h2>
   <p style="color:var(--muted);font-size:12px;margin-bottom:16px">لوحة إدارة السرعات والباقات — TL-WR740N v4</p>
-  <form id="loginForm">
+  <form id="loginForm" autocomplete="off">
     <div class="fg" style="text-align:right"><label>اسم المستخدم</label><input class="inp" id="lUser" value="admin" required></div>
-    <div class="fg" style="text-align:right"><label>كلمة المرور</label><input class="inp" id="lPass" type="password" value="admin" required></div>
+    <div class="fg" style="text-align:right"><label>كلمة المرور</label><input class="inp" id="lPass" autocomplete="off" required></div>
     <div id="loginErr" style="color:var(--err);font-size:12px;margin-bottom:10px"></div>
     <button class="btn pri" style="width:100%" type="submit">دخول</button>
   </form>
@@ -1009,9 +1009,9 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
   <div class="modal" style="max-width:360px">
     <div class="sec-h"><h2>🔒 دخول المشرف</h2><button class="btn sm" onclick="closeLoginModal()">✕</button></div>
     <p style="font-size:11.5px;color:var(--muted);margin-bottom:10px">هذا الإجراء يتطلب صلاحيات المشرف.</p>
-    <form id="modalLoginForm">
+    <form id="modalLoginForm" autocomplete="off">
       <div class="fg"><label>اسم المستخدم</label><input class="inp" id="mUser" value="admin" required></div>
-      <div class="fg"><label>كلمة المرور</label><input class="inp" id="mPass" type="password" value="admin" required></div>
+      <div class="fg"><label>كلمة المرور</label><input class="inp" id="mPass" autocomplete="off" required></div>
       <div id="mLoginErr" style="color:var(--err);font-size:11.5px;margin-bottom:8px"></div>
       <button class="btn pri" style="width:100%" type="submit">تأكيد الدخول</button>
     </form>
@@ -1143,8 +1143,11 @@ function updateAuthBtn(){
   else if(observerMode){ b.textContent = '👁️ المراقبة (دخول)'; b.className = 'btn sm warn'; }
   else { b.textContent = 'دخول المشرف'; b.className = 'btn sm pri'; }
 }
+function clrPass(id){const e=$(id);if(e){e.value='';e.type='text';}}
+['lPass','mPass'].forEach(id=>{const e=$(id);if(e)e.onpointerdown=e.onfocus=()=>{if(e.type!=='password')e.type='password';};});
 function openLoginModal(){
   $('mLoginErr').textContent = '';
+  clrPass('mPass');
   $('loginModal').classList.add('open');
   setTimeout(()=>$('mPass').focus(), 50);
 }
@@ -1164,7 +1167,7 @@ async function api(act, body){
   }
   return r.json();
 }
-function showLogin(){$('loginView').classList.remove('hide');$('appView').classList.add('hide');}
+function showLogin(){clrPass('lPass');$('loginView').classList.remove('hide');$('appView').classList.add('hide');}
 function showApp(){$('loginView').classList.add('hide');$('appView').classList.remove('hide');updateAuthBtn();}
 
 document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{

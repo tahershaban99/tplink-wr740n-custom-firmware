@@ -235,7 +235,7 @@ static void test_ipt_ip_reuse_and_no_fork_storm(void) {
     snprintf(devs[0].ip, sizeof(devs[0].ip), "192.168.1.50");
 
     fw_ensure_device_rules(devs, 1);
-    fw_read_counters(devs, 1);
+    fw_read_counters(devs, 1, "br-lan", "eth1");
     assert(devs[0].down_bytes == 0 && devs[0].up_bytes == 0);
 
     /* Steady-state second tick must not fork any iptables -C probes */
@@ -245,7 +245,7 @@ static void test_ipt_ip_reuse_and_no_fork_storm(void) {
 
     /* Traffic delta counts cleanly and orphan pruning cleans deleted devices */
     s_dl_bytes[0] = 1500000ULL;
-    fw_read_counters(devs, 1);
+    fw_read_counters(devs, 1, "br-lan", "eth1");
     assert(devs[0].down_bytes == 1500000ULL);
     fw_sync_blocks_and_vip(devs, 0);
     assert(s_dl_cnt == 0 && s_ul_cnt == 0);

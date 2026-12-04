@@ -17,7 +17,7 @@ bool telegram_send_message(const char *chat_id, const char *text, const char *kb
 void fw_detect_wan_if(char *out_if, size_t sz) { snprintf(out_if, sz, "eth1"); }
 void fw_init(void) {}
 void fw_ensure_device_rules(rmeter_device_t *devs, int count) { (void)devs; (void)count; }
-void fw_read_counters(rmeter_device_t *devs, int count) { (void)devs; (void)count; }
+void fw_read_counters(rmeter_device_t *devs, int count, const char *lan_if, const char *wan_if) { (void)devs; (void)count; (void)lan_if; (void)wan_if; }
 void fw_sync_blocks_and_vip(rmeter_device_t *devs, int count) { (void)devs; (void)count; }
 void fw_apply_tc(rmeter_device_t *devs, int count, const char *lan_if, const char *wan_if,
                  uint32_t wan_dl_kbps, uint32_t wan_ul_kbps) {

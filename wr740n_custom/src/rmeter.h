@@ -40,6 +40,8 @@ typedef struct {
 
     uint64_t prev_ipt_up;      /* last raw iptables byte counter */
     uint64_t prev_ipt_down;    /* last raw iptables byte counter */
+    uint64_t prev_tc_up;       /* last raw tc class Sent bytes */
+    uint64_t prev_tc_down;     /* last raw tc class Sent bytes */
     char ipt_ip[16];           /* IP currently ensured in RMETER_DL/UL */
 
     bool online;
