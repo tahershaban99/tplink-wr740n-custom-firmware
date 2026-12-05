@@ -359,6 +359,32 @@ static void test_legacy_migration_and_two_point_isp_sync(void) {
     assert(out_bp == 10235 && g_config.scale_bp == 10235 && g_config.scale_pct == 102);
     assert(meter_total_used_bytes() == 333454700000ULL);
 
+    /* Bug A repro: syncing at +60 MB (<100 MB) must NOT corrupt paired checkpoint (cal_base_raw, cal_base_isp) */
+    pthread_mutex_lock(&g_lock);
+    g_config.wan_raw_bytes += 60000000ULL;
+    pthread_mutex_unlock(&g_lock);
+    assert(meter_sync_isp_usage(333515300000ULL, false, true, &out_bp, &auto_app, msg, sizeof(msg)));
+    assert(auto_app == false);
+    /* Another +50 MB -> +110 MB total since 200 MB baseline; ISP +111.1 MB total -> 101.00% (10100 bp) */
+    pthread_mutex_lock(&g_lock);
+    g_config.wan_raw_bytes += 50000000ULL;
+    pthread_mutex_unlock(&g_lock);
+    assert(meter_sync_isp_usage(333565800000ULL, false, true, &out_bp, &auto_app, msg, sizeof(msg)));
+    assert(auto_app == true && out_bp == 10100 && g_config.scale_bp == 10100);
+
+    /* Bug B repro: syncing at >=100 MB (+150 MB) while ISP app number hasn't refreshed yet must NOT wipe cal_base_raw */
+    pthread_mutex_lock(&g_lock);
+    g_config.wan_raw_bytes += 150000000ULL;
+    pthread_mutex_unlock(&g_lock);
+    assert(meter_sync_isp_usage(333565800000ULL, false, true, &out_bp, &auto_app, msg, sizeof(msg)));
+    assert(auto_app == false);
+    /* 10 MB later (+160 MB total since baseline), ISP refreshes (+163.2 MB -> 102.00% = 10200 bp) */
+    pthread_mutex_lock(&g_lock);
+    g_config.wan_raw_bytes += 10000000ULL;
+    pthread_mutex_unlock(&g_lock);
+    assert(meter_sync_isp_usage(333729000000ULL, false, true, &out_bp, &auto_app, msg, sizeof(msg)));
+    assert(auto_app == true && out_bp == 10200 && g_config.scale_bp == 10200);
+
     printf("[PASS] test_legacy_migration_and_two_point_isp_sync\n");
 }
 

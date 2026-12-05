@@ -681,7 +681,8 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
               <input class="inp" id="ispSyncGb" type="number" min="0" step="0.01" placeholder="مثال: 104.95">
             </div>
           </div>
-          <div class="fg"><label style="display:flex;align-items:center;gap:6px;font-size:11.5px;cursor:pointer"><input type="checkbox" id="ispAutoCal" checked> حساب نسبة المعايرة تلقائياً من فرق القراءتين</label></div>
+          <div class="fg" style="margin-bottom:4px"><label style="display:flex;align-items:center;gap:6px;font-size:11.5px;cursor:pointer"><input type="checkbox" id="ispAutoCal" checked> حساب نسبة المعايرة تلقائياً من فرق القراءتين</label></div>
+          <div id="ispCalHint" style="font-size:11px;color:var(--muted);margin-bottom:8px"></div>
           <button class="btn warn" style="width:100%" onclick="syncIspNow()">🔄 مطابقة مع الشركة الآن</button>
         </div>
       </div>
@@ -1335,11 +1336,18 @@ function render(){
     $('otaVerUrl').value=S.ota_version_url||'';
   } else {
     const ae=document.activeElement;
+    if(ae!==$('qMainGb')) $('qMainGb').value=(mq>0)?(mq/gbUnit()).toFixed(2):0;
     if(ae!==$('qStd')&&ae!==$('qPct')&&ae!==$('qPctNum')&&ae!==$('qMode')){
       $('qStd').value=S.gb_standard||1024;
       $('qPct').value=bpStr;$('qPctNum').value=bpStr;$('qPctLbl').textContent=bpStr+'%';
       $('qMode').value=S.scale_mode||0;
     }
+  }
+  if($('ispCalHint')){
+    const dMb=Math.max(0,((S.wan_raw_bytes||0)-(S.cal_base_raw||0))/1e6);
+    if(!S.cal_has_base){$('ispCalHint').textContent='ℹ️ لا توجد نقطة مرجع بعد — أول مطابقة ستحفظ نقطة البداية';$('ispCalHint').style.color='var(--muted)';}
+    else if(dMb<100){$('ispCalHint').textContent='⏳ سُحب منذ آخر مرجع: '+dMb.toFixed(1)+' MB (يلزم 100 MB لتحديث النسبة تلقائياً)';$('ispCalHint').style.color='var(--warn)';}
+    else{$('ispCalHint').textContent='✅ جاهز لحساب النسبة تلقائياً (سُحب '+(dMb>=1000?(dMb/1000).toFixed(2)+' GB':dMb.toFixed(0)+' MB')+' منذ آخر مرجع)';$('ispCalHint').style.color='var(--ok)';}
   }
   if(!alertsInit){alertsInit=true; buildAlertEditors(false);}
 

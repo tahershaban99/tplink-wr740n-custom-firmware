@@ -3168,8 +3168,10 @@ static void handle_pending_input(const char *chat_id, pend_kind_t kind, const ch
         double gb = atof(s);
         if (gb < 0) gb = 0;
         uint64_t unit = (g_config.gb_standard == 1000) ? 1000000000ULL : 1073741824ULL;
+        uint64_t new_mq = (uint64_t)(gb * (double)unit);
         pthread_mutex_lock(&g_lock);
-        g_config.main_quota_bytes = (uint64_t)(gb * (double)unit);
+        if (new_mq != g_config.main_quota_bytes) g_config.cal_has_base = 0;
+        g_config.main_quota_bytes = new_mq;
         g_config.main_alert_flags = 0;
         pthread_mutex_unlock(&g_lock);
         meter_save_all();
@@ -3663,8 +3665,10 @@ static bool handle_callback_admin(const char *cb_id, const char *chat_id, int64_
     } else if (strncmp(data, "setq:", 5) == 0) {
         double gb = atof(data + 5);
         uint64_t unit = (g_config.gb_standard == 1000) ? 1000000000ULL : 1073741824ULL;
+        uint64_t new_mq = (gb > 0) ? (uint64_t)(gb * (double)unit) : 0;
         pthread_mutex_lock(&g_lock);
-        g_config.main_quota_bytes = (gb > 0) ? (uint64_t)(gb * (double)unit) : 0;
+        if (new_mq != g_config.main_quota_bytes) g_config.cal_has_base = 0;
+        g_config.main_quota_bytes = new_mq;
         g_config.main_alert_flags = 0;
         pthread_mutex_unlock(&g_lock);
         meter_save_all();
@@ -3702,6 +3706,7 @@ static bool handle_callback_admin(const char *cb_id, const char *chat_id, int64_
     } else if (strcmp(data, "sgb_tog") == 0) {
         pthread_mutex_lock(&g_lock);
         g_config.gb_standard = (g_config.gb_standard == 1000) ? 1024 : 1000;
+        g_config.cal_has_base = 0;
         g_flash_dirty = true;
         pthread_mutex_unlock(&g_lock);
         meter_write_ram_json();

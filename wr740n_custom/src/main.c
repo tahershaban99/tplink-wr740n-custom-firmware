@@ -181,6 +181,7 @@ static void process_ctrl_json(const char *req, char *resp, size_t resp_sz) {
         char sd[16] = {0}, ed[16] = {0};
         pthread_mutex_lock(&g_lock);
         if (json_get_u64(req, "main_quota_bytes", &mq)) {
+            if (mq != g_config.main_quota_bytes) g_config.cal_has_base = 0;
             g_config.main_quota_bytes = mq;
             g_config.main_alert_flags = 0;
         }

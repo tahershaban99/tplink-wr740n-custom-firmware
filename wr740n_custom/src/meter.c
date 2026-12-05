@@ -1248,6 +1248,7 @@ void meter_write_ram_json(void) {
         fprintf(fp, "  \"scale_bp\": %u,\n", (unsigned)eff_scale_bp());
         fprintf(fp, "  \"scale_mode\": %u,\n", (unsigned)g_config.scale_mode);
         fprintf(fp, "  \"wan_raw_bytes\": %llu,\n", (unsigned long long)g_config.wan_raw_bytes);
+        fprintf(fp, "  \"cal_base_raw\": %llu,\n", (unsigned long long)g_config.cal_base_raw);
         fprintf(fp, "  \"cal_has_base\": %s,\n", g_config.cal_has_base ? "true" : "false");
         fprintf(fp, "  \"wan_down_kbps\": %u,\n", (unsigned)g_config.wan_down_kbps);
         fprintf(fp, "  \"wan_up_kbps\": %u,\n", (unsigned)g_config.wan_up_kbps);
@@ -1672,8 +1673,9 @@ void meter_reset_all_usage(void) {
 
 void meter_set_scale_bp(uint16_t bp, uint8_t mode, uint16_t gb_std) {
     pthread_mutex_lock(&g_lock);
-    if (gb_std == 1000 || gb_std == 1024) {
+    if ((gb_std == 1000 || gb_std == 1024) && gb_std != g_config.gb_standard) {
         g_config.gb_standard = gb_std;
+        g_config.cal_has_base = 0;
     }
     if (bp >= 5000 && bp <= 20000) {
         g_config.scale_bp = bp;
@@ -1700,21 +1702,63 @@ bool meter_sync_isp_usage(uint64_t val_bytes, bool is_remaining, bool auto_cal,
             if (msg_out && msg_sz) snprintf(msg_out, msg_sz, "حدد إجمالي الباقة الرئيسية أولاً للمطابقة بالمتبقي");
             return false;
         }
-        isp_used = (g_config.main_quota_bytes > val_bytes) ? (g_config.main_quota_bytes - val_bytes) : 0;
+        if (val_bytes > g_config.main_quota_bytes) {
+            pthread_mutex_unlock(&g_lock);
+            if (msg_out && msg_sz) snprintf(msg_out, msg_sz, "قيمة المتبقي أكبر من إجمالي الباقة الرئيسية");
+            return false;
+        }
+        isp_used = g_config.main_quota_bytes - val_bytes;
     }
 
     const uint64_t MIN_CAL_RAW = 100ULL * 1000ULL * 1000ULL; /* 100 MB minimum span */
+    const uint64_t TYPO_RAW    = 5ULL * 1000ULL * 1000ULL;   /* 5 MB immediate typo-fix window */
     bool applied = false;
-    if (g_config.cal_has_base && g_config.wan_raw_bytes > g_config.cal_base_raw) {
-        uint64_t d_raw = g_config.wan_raw_bytes - g_config.cal_base_raw;
-        if (d_raw >= MIN_CAL_RAW && isp_used > g_config.cal_base_isp) {
+    int skip_reason = 0; /* 0=first_ref, 1=need_100mb, 2=isp_unchanged, 3=new_cycle, 4=out_of_range, 5=auto_off */
+    uint64_t d_raw = 0;
+    uint64_t cbp = 0;
+
+    if (!g_config.cal_has_base || g_config.wan_raw_bytes < g_config.cal_base_raw) {
+        skip_reason = 0;
+        g_config.cal_base_raw = g_config.wan_raw_bytes;
+        g_config.cal_base_isp = isp_used;
+        g_config.cal_has_base = 1;
+    } else if (isp_used < g_config.cal_base_isp) {
+        d_raw = g_config.wan_raw_bytes - g_config.cal_base_raw;
+        skip_reason = (d_raw < TYPO_RAW) ? 0 : 3;
+        g_config.cal_base_raw = g_config.wan_raw_bytes;
+        g_config.cal_base_isp = isp_used;
+    } else {
+        d_raw = g_config.wan_raw_bytes - g_config.cal_base_raw;
+        if (d_raw < MIN_CAL_RAW) {
+            if (d_raw < TYPO_RAW) {
+                g_config.cal_base_raw = g_config.wan_raw_bytes;
+                g_config.cal_base_isp = isp_used;
+            }
+            /* Keep paired (cal_base_raw, cal_base_isp) intact until >= 100 MB accumulates */
+            skip_reason = 1;
+        } else if (isp_used == g_config.cal_base_isp) {
+            /* Router pulled >= 100 MB, but ISP app counter has not refreshed yet -> keep baseline intact */
+            skip_reason = 2;
+        } else {
             uint64_t d_isp = isp_used - g_config.cal_base_isp;
-            uint64_t cbp = (d_isp * 10000ULL + d_raw / 2ULL) / d_raw;
-            if (cbp >= 5000ULL && cbp <= 20000ULL && auto_cal) {
+            cbp = (d_isp * 10000ULL + d_raw / 2ULL) / d_raw;
+            if (!auto_cal) {
+                skip_reason = 5;
+                g_config.cal_base_raw = g_config.wan_raw_bytes;
+                g_config.cal_base_isp = isp_used;
+            } else if (cbp >= 5000ULL && cbp <= 20000ULL) {
                 g_config.scale_bp = (uint16_t)cbp;
                 g_config.scale_pct = (uint16_t)((cbp + 50ULL) / 100ULL);
                 g_config.scale_mode = 0;
                 applied = true;
+                g_config.cal_base_raw = g_config.wan_raw_bytes;
+                g_config.cal_base_isp = isp_used;
+            } else {
+                skip_reason = 4;
+                if (cbp > 20000ULL || d_raw >= 2000ULL * 1000ULL * 1000ULL) {
+                    g_config.cal_base_raw = g_config.wan_raw_bytes;
+                    g_config.cal_base_isp = isp_used;
+                }
             }
         }
     }
@@ -1725,16 +1769,6 @@ bool meter_sync_isp_usage(uint64_t val_bytes, bool is_remaining, bool auto_cal,
     g_config.wan_used_bytes = isp_used;
     s_wan_rem = 0;
     g_config.scale_migrated = 1;
-
-    if (!g_config.cal_has_base || applied ||
-        (g_config.wan_raw_bytes >= g_config.cal_base_raw + MIN_CAL_RAW) ||
-        isp_used < g_config.cal_base_isp) {
-        g_config.cal_base_raw = g_config.wan_raw_bytes;
-        g_config.cal_base_isp = isp_used;
-        g_config.cal_has_base = 1;
-    } else {
-        g_config.cal_base_isp = isp_used;
-    }
     g_flash_dirty = true;
 
     uint16_t cur_bp = eff_scale_bp();
@@ -1742,9 +1776,19 @@ bool meter_sync_isp_usage(uint64_t val_bytes, bool is_remaining, bool auto_cal,
     if (out_auto_applied) *out_auto_applied = applied;
     if (msg_out && msg_sz) {
         if (applied) {
-            snprintf(msg_out, msg_sz, "تمت المطابقة وحساب نسبة المعايرة تلقائياً: %.2f%%", (double)cur_bp / 100.0);
+            snprintf(msg_out, msg_sz, "تمت المطابقة وتحديث نسبة المعايرة تلقائياً: %.2f%%", (double)cur_bp / 100.0);
+        } else if (skip_reason == 1) {
+            snprintf(msg_out, msg_sz, "تمت مطابقة الجيجات (سُحب %.1f MB منذ آخر مرجع — يلزم 100MB لتحديث النسبة تلقائياً)", (double)d_raw / 1e6);
+        } else if (skip_reason == 2) {
+            snprintf(msg_out, msg_sz, "تمت مطابقة الجيجات (لم تتغير النسبة لأن قراءة تطبيق الشركة لم تتحرك بعد — المرجع محفوظ)");
+        } else if (skip_reason == 3) {
+            snprintf(msg_out, msg_sz, "تمت مطابقة الجيجات وتحديث نقطة المرجع للدورة الجديدة (بعد 100MB+ ستُحسب النسبة)");
+        } else if (skip_reason == 4) {
+            snprintf(msg_out, msg_sz, "تمت مطابقة الجيجات (لم تتغير النسبة لأن فرق الشركة %.0f%% خارج النطاق المسموح 50%%-200%%)", (double)cbp / 100.0);
+        } else if (skip_reason == 5) {
+            snprintf(msg_out, msg_sz, "تمت مطابقة الاستهلاك بنجاح (تحديث النسبة التلقائي غير مفعل)");
         } else {
-            snprintf(msg_out, msg_sz, "تمت مطابقة الاستهلاك وحفظ نقطة المرجع — عند المطابقة القادمة (بعد 100MB+) ستُحسب النسبة تلقائياً");
+            snprintf(msg_out, msg_sz, "تمت مطابقة الاستهلاك وحفظ نقطة المرجع — بعد سحب 100MB+ ستُحسب النسبة تلقائياً");
         }
     }
     pthread_mutex_unlock(&g_lock);
