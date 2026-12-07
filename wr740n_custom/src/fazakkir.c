@@ -133,7 +133,7 @@ static void parse_bool_arr(const char *arr, bool *out, int count) {
     if (!arr) return;
     const char *p = arr;
     int idx = 0;
-    while (*p && idx < count) {
+    while (*p && *p != ']' && idx < count) {
         if (strncmp(p, "true", 4) == 0) { out[idx++] = true; p += 4; }
         else if (strncmp(p, "false", 5) == 0) { out[idx++] = false; p += 5; }
         else p++;
@@ -144,9 +144,9 @@ static void parse_int_arr(const char *arr, int *out, int count) {
     if (!arr) return;
     const char *p = arr;
     int idx = 0;
-    while (*p && idx < count) {
-        while (*p && *p != '-' && !isdigit((unsigned char)*p)) p++;
-        if (!*p) break;
+    while (*p && *p != ']' && idx < count) {
+        while (*p && *p != ']' && *p != '-' && !isdigit((unsigned char)*p)) p++;
+        if (!*p || *p == ']') break;
         out[idx++] = (int)strtol(p, (char **)&p, 10);
     }
 }
@@ -219,6 +219,8 @@ static void load_cfg_file(void) {
             g_fazakkir.card_count = 0;
             const char *p = arr + 1;
             while (*p && *p != ']' && g_fazakkir.card_count < FAZAKKIR_MAX_CARDS) {
+                while (*p && isspace((unsigned char)*p)) p++;
+                if (*p == ']') break;
                 const char *ob = strchr(p, '{');
                 if (!ob) break;
                 const char *cb = strchr(ob, '}');

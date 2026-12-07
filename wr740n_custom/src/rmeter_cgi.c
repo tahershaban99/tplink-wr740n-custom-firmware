@@ -795,7 +795,7 @@ int main(void) {
         return 0;
     }
 
-    bool allow_observer_read = (strcmp(action, "state") == 0 && is_observer_mode_on());
+    bool allow_observer_read = ((strcmp(action, "state") == 0 || strcmp(action, "fazakkir_get") == 0) && is_observer_mode_on());
 
     if (!authed && !allow_observer_read) {
         printf("Status: 401 Unauthorized\r\n");

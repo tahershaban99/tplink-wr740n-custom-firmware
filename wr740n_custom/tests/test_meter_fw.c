@@ -10,6 +10,7 @@
 #include "../src/rmeter.h"
 #include "../src/meter.h"
 #include "../src/firewall.h"
+#include "../src/fazakkir.h"
 
 bool telegram_send_message(const char *chat_id, const char *text, const char *kb) {
     (void)chat_id; (void)text; (void)kb;
@@ -108,6 +109,7 @@ static uint64_t s_mock_rx = 0, s_mock_tx = 0;
 static int s_mock_delay_ms = 0;
 static const char *s_mock_arp = NULL;
 static const char *s_mock_iw_assoc = NULL;
+static const char *s_mock_fazakkir_cfg = NULL;
 
 FILE *__wrap_popen(const char *cmd, const char *type) {
     (void)type;
@@ -168,6 +170,12 @@ FILE *__wrap_fopen(const char *path, const char *mode) {
     if (path && strcmp(path, "/sys/class/net/eth1/statistics/tx_bytes") == 0) {
         FILE *f = tmpfile();
         fprintf(f, "%llu\n", (unsigned long long)s_mock_tx);
+        rewind(f);
+        return f;
+    }
+    if (path && strcmp(path, "/etc/rmeter/fazakkir.json") == 0 && s_mock_fazakkir_cfg) {
+        FILE *f = tmpfile();
+        fputs(s_mock_fazakkir_cfg, f);
         rewind(f);
         return f;
     }
@@ -392,6 +400,34 @@ static void test_vip_counting_wan_total_and_fractional_scale(void) {
     printf("[PASS] test_vip_counting_wan_total_and_fractional_scale\n");
 }
 
+static void test_fazakkir_empty_arrays_do_not_bleed(void) {
+    s_mock_fazakkir_cfg =
+        "{\n"
+        "  \"prayer_enabled\": true,\n"
+        "  \"prayer_on\": [],\n"
+        "  \"prayer_offset\": [],\n"
+        "  \"prayer_recipient_mode\": 0,\n"
+        "  \"prayer_repeat_min\": 10,\n"
+        "  \"prayer_action\": 0,\n"
+        "  \"prayer_kbps\": 5,\n"
+        "  \"prayer_dur_min\": 15,\n"
+        "  \"azkar_enabled\": false,\n"
+        "  \"azkar_auto_fetch\": false,\n"
+        "  \"cards\": []\n"
+        "}\n";
+    fazakkir_init();
+    s_mock_fazakkir_cfg = NULL;
+
+    /* Empty prayer_on[] must keep default true, not bleed into azkar_enabled/azkar_auto_fetch false */
+    for (int i = 0; i < 5; i++) {
+        assert(g_fazakkir.prayer_on[i] == true);
+        /* Empty prayer_offset[] must stay 0, not bleed into 0, 10, 0, 5, 15 */
+        assert(g_fazakkir.prayer_offset[i] == 0);
+    }
+    assert(g_fazakkir.card_count == 0);
+    printf("[PASS] test_fazakkir_empty_arrays_do_not_bleed\n");
+}
+
 int main(void) {
     test_htb_global_and_headroom();
     test_ipt_ip_reuse_and_no_fork_storm();
@@ -399,6 +435,7 @@ int main(void) {
     test_wifi_immediate_disconnect_and_wired_timeout();
     test_ipv6_neigh_does_not_overwrite_ipv4();
     test_vip_counting_wan_total_and_fractional_scale();
+    test_fazakkir_empty_arrays_do_not_bleed();
     printf("ALL test_meter_fw PASSED!\n");
     return 0;
 }
