@@ -90,12 +90,10 @@ body{
 }
 .brand{display:flex;align-items:center;gap:9px;min-width:0}
 .logo{
-  height:32px;padding:0 10px;border-radius:10px;background:linear-gradient(135deg,var(--pri),var(--acc));color:#fff;
-  display:inline-flex;align-items:center;justify-content:center;gap:6px;font-family:var(--font-mono);
-  font-weight:700;font-size:13.5px;letter-spacing:-.03em;flex-shrink:0;box-shadow:0 2px 8px var(--pri-soft);
+  background:transparent;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;
   direction:ltr;unicode-bidi:isolate;
 }
-.logo-lg{height:52px;padding:0 18px;border-radius:14px;font-size:21px;gap:9px;margin:0 auto 12px}
+.logo-lg{margin:0 auto 8px}
 .brand h1{font-size:calc(13.5px * var(--fs-k,1));font-weight:700;display:flex;align-items:center;gap:6px;white-space:nowrap}
 .ver-tag{font-size:10px;font-weight:600;padding:1px 6px;border-radius:4px;background:var(--pri-soft);color:var(--pri)}
 .brand small{display:block;font-size:calc(10.5px * var(--fs-k,1));color:var(--muted);white-space:nowrap}
@@ -311,9 +309,9 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
 
 <div id="loginView" class="login-box hide">
   <div class="logo logo-lg" title="MoRa">
-    <svg width="108" height="44" viewBox="0 0 48 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 19V9.5L9.5 15.5L15.5 9.5V19"/><path d="M6.5 6.2a4.6 4.6 0 0 1 6 0" opacity=".9"/><circle cx="21.5" cy="15.8" r="2.7"/><circle cx="21.5" cy="15.8" r=".7" fill="currentColor" stroke="none"/><path d="M28.2 19V9.5h4a2.5 2.5 0 0 1 0 5h-4m3.4 0L35 19"/><circle cx="41.2" cy="15.8" r="2.7"/><path d="M43.9 13.1V18.8"/></svg>
+    <svg width="130" height="54" viewBox="0 0 48 24" fill="none" stroke="url(#moraLogGrad)" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round" style="display:block"><defs><linearGradient id="moraLogGrad" x1="0" y1="0" x2="48" y2="24" gradientUnits="userSpaceOnUse"><stop offset="0%" style="stop-color:var(--pri)"/><stop offset="100%" style="stop-color:var(--acc)"/></linearGradient></defs><path d="M3.5 19V9.5L9.5 15.5L15.5 9.5V19"/><path d="M6.5 6.2a4.6 4.6 0 0 1 6 0" opacity=".9"/><circle cx="21.5" cy="15.8" r="2.7"/><circle cx="21.5" cy="15.8" r=".8" fill="url(#moraLogGrad)" stroke="none"/><path d="M28.2 19V9.5h4a2.5 2.5 0 0 1 0 5h-4m3.4 0L35 19"/><circle cx="41.2" cy="15.8" r="2.7"/><path d="M43.9 13.1V18.8"/></svg>
   </div>
-  <h2 style="margin-bottom:4px;font-size:17px">مورا راوتر — MoRa OS</h2>
+  <h2 style="margin-bottom:4px;font-size:15px;font-family:var(--font-mono);color:var(--muted)">MoRa OS</h2>
   <p style="color:var(--muted);font-size:12px;margin-bottom:16px">لوحة إدارة السرعات والباقات — TL-WR740N v4</p>
   <form id="loginForm" autocomplete="off">
     <div class="fg" style="text-align:right"><label>اسم المستخدم</label><input class="inp" id="lUser" value="admin" required></div>
@@ -327,10 +325,10 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
   <header class="hdr">
     <div class="brand">
       <div class="logo" title="MoRa">
-        <svg width="62" height="25" viewBox="0 0 48 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 19V9.5L9.5 15.5L15.5 9.5V19"/><path d="M6.5 6.2a4.6 4.6 0 0 1 6 0" opacity=".9"/><circle cx="21.5" cy="15.8" r="2.7"/><circle cx="21.5" cy="15.8" r=".7" fill="currentColor" stroke="none"/><path d="M28.2 19V9.5h4a2.5 2.5 0 0 1 0 5h-4m3.4 0L35 19"/><circle cx="41.2" cy="15.8" r="2.7"/><path d="M43.9 13.1V18.8"/></svg>
+        <svg width="74" height="32" viewBox="0 0 48 24" fill="none" stroke="url(#moraHdrGrad)" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round" style="display:block"><defs><linearGradient id="moraHdrGrad" x1="0" y1="0" x2="48" y2="24" gradientUnits="userSpaceOnUse"><stop offset="0%" style="stop-color:var(--pri)"/><stop offset="100%" style="stop-color:var(--acc)"/></linearGradient></defs><path d="M3.5 19V9.5L9.5 15.5L15.5 9.5V19"/><path d="M6.5 6.2a4.6 4.6 0 0 1 6 0" opacity=".9"/><circle cx="21.5" cy="15.8" r="2.7"/><circle cx="21.5" cy="15.8" r=".8" fill="url(#moraHdrGrad)" stroke="none"/><path d="M28.2 19V9.5h4a2.5 2.5 0 0 1 0 5h-4m3.4 0L35 19"/><circle cx="41.2" cy="15.8" r="2.7"/><path d="M43.9 13.1V18.8"/></svg>
       </div>
       <div>
-        <h1>مورا راوتر <span class="ver-tag num" id="fwVer">v1.0</span></h1>
+        <h1><span class="ver-tag num" id="fwVer">v1.0</span></h1>
         <small>TL-WR740N v4 • <span class="code" id="hdrWan">eth1</span></small>
       </div>
     </div>
