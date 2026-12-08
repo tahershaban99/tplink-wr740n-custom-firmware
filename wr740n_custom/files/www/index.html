@@ -545,7 +545,7 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
         </div>
         <div class="kv-list" style="grid-template-columns:repeat(auto-fit,minmax(175px,1fr))">
           <div class="kv"><small>نوع ومنفذ الاتصال (WAN)</small><strong id="ovWanIf">WAN</strong><div id="ovWanState" style="font-size:11.5px;font-weight:700;color:var(--acc);margin-top:3px">-</div></div>
-          <div class="kv"><small>عنوان الإنترنت (WAN IP)</small><strong class="code" id="ovWanIp">-</strong><div class="code" id="ovWanGw" style="font-size:11px;color:var(--muted);margin-top:3px">GW: -</div></div>
+          <div class="kv"><small>عنوان الإنترنت (WAN IP)</small><strong class="code" id="ovWanIp" style="display:block">-</strong><div class="code" id="ovWanGw" style="display:block;font-size:11px;color:var(--muted);margin-top:3px">GW: -</div></div>
           <div class="kv"><small>عنوان الراوتر (LAN IP)</small><strong class="code" id="ovLanIp">192.168.1.1</strong></div>
           <div class="kv"><small>الأجهزة المتصلة (LAN)</small><strong id="ovLanCnt">0 متصل</strong></div>
           <div class="kv"><small>حالة الوايفاي</small><strong id="ovWifiInfo">Wi-Fi • 2.4GHz</strong></div>
@@ -1076,6 +1076,12 @@ function fmtTime12(v){
   const t=h12+':'+m[3]+(m[4]!==undefined?(':'+m[4]):'')+' '+ap;
   return m[1]?(m[1]+' '+t):t;
 }
+function fmtClockSplit(v){
+  const f=fmtTime12(v);
+  const m=f.match(/^(\d{4}-\d{2}-\d{2})\s+(.+)$/);
+  if(!m)return esc(f);
+  return '<span class="code" style="display:block">'+esc(m[2])+'</span><span class="code" style="display:block;font-size:11px;color:var(--muted);margin-top:2px">'+esc(m[1])+'</span>';
+}
 function fmtDur(s){
   if(!s||s<=0)return '-';
   const d=Math.floor(s/86400),h=Math.floor((s%86400)/3600),m=Math.floor((s%3600)/60),sc=Math.floor(s%60);
@@ -1259,7 +1265,7 @@ function render(){
   if($('upDays')) $('upDays').textContent=Math.floor(ups/86400);
   if($('upHrs')) $('upHrs').textContent=Math.floor((ups%86400)/3600);
   if($('upMins')) $('upMins').textContent=Math.floor((ups%3600)/60);
-  if($('sideClock')) $('sideClock').textContent=S.router_time?fmtTime12(S.router_time):'-';
+  if($('sideClock')) $('sideClock').innerHTML=S.router_time?fmtClockSplit(S.router_time):'-';
   if($('sbPrayerBox')){
     const pn=S.next_prayer_name||'', pt=S.next_prayer_time||'', pr=(S.next_prayer_rem_min!==undefined?S.next_prayer_rem_min:-1);
     if(pn && pr>=0){
@@ -1325,7 +1331,7 @@ function render(){
   $('sWifiMeta').textContent=S.wifi_disabled?'CH - • -':('CH '+(S.wifi_channel||'auto')+' • '+freqTxt);
   $('sConnMeta').textContent='WAN: '+(S.wan_if||'-')+' • '+(S.wifi_txpower_dbm?S.wifi_txpower_dbm+' dBm':((S.wifi_clients||0)+' عملاء'));
   if($('sysClock')) $('sysClock').textContent='الوقت: '+(S.router_time?fmtTime12(S.router_time):'-')+(S.time_synced?'':' (غير متزامن)');
-  if($('ovClock')) $('ovClock').textContent=S.router_time?fmtTime12(S.router_time):'-';
+  if($('ovClock')) $('ovClock').innerHTML=S.router_time?fmtClockSplit(S.router_time):'-';
 
   histD.push(td);if(histD.length>60)histD.shift();
   histU.push(tu);if(histU.length>60)histU.shift();
