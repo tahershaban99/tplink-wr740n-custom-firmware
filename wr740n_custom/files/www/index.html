@@ -416,9 +416,11 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
           <div class="uptime-cell"><b id="upMins">0</b><small>دقيقة</small></div>
         </div>
       </div>
-      <div>
-        <div>وقت الراوتر</div>
-        <div class="code" id="sideClock" style="color:var(--txt);font-weight:600">-</div>
+      <div class="uptime-box" style="margin-top:8px">
+        <div class="uptime-lbl"><span>🕒 وقت الراوتر</span><span id="sideClockSync" style="font-size:10px;padding:1px 6px;border-radius:99px;background:rgba(16,185,129,.12);color:var(--ok)">-</span></div>
+        <div class="uptime-cell" style="padding:6px 4px;text-align:center">
+          <div class="code" id="sideClock" style="color:var(--txt);font-weight:700;font-size:12.5px;display:block">-</div>
+        </div>
       </div>
     </div>
   </nav>
@@ -1266,6 +1268,12 @@ function render(){
   if($('upHrs')) $('upHrs').textContent=Math.floor((ups%86400)/3600);
   if($('upMins')) $('upMins').textContent=Math.floor((ups%3600)/60);
   if($('sideClock')) $('sideClock').innerHTML=S.router_time?fmtClockSplit(S.router_time):'-';
+  if($('sideClockSync')){
+    const syn=!!S.time_synced;
+    $('sideClockSync').textContent=syn?'متزامن':'غير متزامن';
+    $('sideClockSync').style.background=syn?'rgba(16,185,129,.12)':'rgba(245,158,11,.18)';
+    $('sideClockSync').style.color=syn?'var(--ok)':'var(--warn)';
+  }
   if($('sbPrayerBox')){
     const pn=S.next_prayer_name||'', pt=S.next_prayer_time||'', pr=(S.next_prayer_rem_min!==undefined?S.next_prayer_rem_min:-1);
     if(pn && pr>=0){
