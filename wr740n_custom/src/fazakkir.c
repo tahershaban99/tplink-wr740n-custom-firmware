@@ -259,7 +259,28 @@ void fazakkir_init(void) {
     fazakkir_write_status_json();
 }
 
+static void apply_prayer_restriction(int p_idx, time_t now, int elapsed_min);
 static void restore_prayer_restriction(void);
+static int calc_prayer_target_min(int idx);
+
+static int find_active_prayer_window(time_t now, int *elapsed_out) {
+    if (!g_fazakkir.prayer_enabled || g_fazakkir.prayer_dur_min <= 0) return -1;
+    time_t local_t = now + (time_t)g_config.auto_reboot_tz * 3600;
+    struct tm tm_val;
+    if (!gmtime_r(&local_t, &tm_val) || tm_val.tm_year + 1900 < 2024) return -1;
+    int now_min = tm_val.tm_hour * 60 + tm_val.tm_min;
+    for (int i = 0; i < 5; i++) {
+        if (!g_fazakkir.prayer_on[i]) continue;
+        int target_min = calc_prayer_target_min(i);
+        if (target_min < 0) continue;
+        int diff_min = (now_min - target_min + 1440) % 1440;
+        if (diff_min >= 0 && diff_min < g_fazakkir.prayer_dur_min) {
+            if (elapsed_out) *elapsed_out = diff_min;
+            return i;
+        }
+    }
+    return -1;
+}
 
 void fazakkir_reload(void) {
     if (g_fazakkir.prayer_window_end > 0) {
@@ -286,6 +307,12 @@ void fazakkir_reload(void) {
     g_fazakkir.prayer_window_end = old_end;
     g_fazakkir.azkar_cursor = old_cursor;
     s_next_azkar_at = 0;
+    int elapsed = 0;
+    time_t now = time(NULL);
+    int active_p = find_active_prayer_window(now, &elapsed);
+    if (active_p >= 0) {
+        apply_prayer_restriction(active_p, now, elapsed);
+    }
     fazakkir_write_status_json();
 }
 
@@ -671,9 +698,10 @@ static void broadcast_tg(int recipient_mode, const char *msg) {
     }
 }
 
-static void apply_prayer_restriction(int p_idx, time_t now) {
+static void apply_prayer_restriction(int p_idx, time_t now, int elapsed_min) {
+    int rem_min = g_fazakkir.prayer_dur_min - elapsed_min;
     if (g_fazakkir.prayer_action <= 0 || g_fazakkir.prayer_mac_count <= 0 ||
-        g_fazakkir.prayer_dur_min <= 0) return;
+        rem_min <= 0) return;
 
     pthread_mutex_lock(&g_lock);
     if (s_saved_cnt == 0) {
@@ -708,7 +736,7 @@ static void apply_prayer_restriction(int p_idx, time_t now) {
     pthread_mutex_unlock(&g_lock);
 
     g_fazakkir.prayer_active_idx = p_idx;
-    g_fazakkir.prayer_window_end = now + (time_t)g_fazakkir.prayer_dur_min * 60;
+    g_fazakkir.prayer_window_end = now + (time_t)rem_min * 60;
     fazakkir_write_status_json();
 }
 
@@ -815,13 +843,12 @@ void fazakkir_tick(time_t now) {
         int now_min = tm_val.tm_hour * 60 + tm_val.tm_min;
         for (int i = 0; i < 5; i++) {
             if (!g_fazakkir.prayer_on[i]) continue;
-            int hh = -1, mm = -1;
-            if (sscanf(g_fazakkir.prayer_times[i], "%d:%d", &hh, &mm) != 2) continue;
-            int target_min = hh * 60 + mm + g_fazakkir.prayer_offset[i];
-            if (target_min < 0) target_min += 1440;
-            if (target_min >= 1440) target_min -= 1440;
+            int target_min = calc_prayer_target_min(i);
+            if (target_min < 0) continue;
+            int diff_min = (now_min - target_min + 1440) % 1440;
+            bool in_window = (g_fazakkir.prayer_dur_min > 0 && diff_min >= 0 && diff_min < g_fazakkir.prayer_dur_min);
 
-            if (now_min == target_min && strcmp(s_sent_date[i], today_ymd) != 0) {
+            if ((diff_min == 0 || in_window) && strcmp(s_sent_date[i], today_ymd) != 0) {
                 snprintf(s_sent_date[i], sizeof(s_sent_date[i]), "%s", today_ymd);
                 char msg[512];
                 snprintf(msg, sizeof(msg),
@@ -829,10 +856,12 @@ void fazakkir_tick(time_t now) {
                          "﴿ حَافِظُوا عَلَى الصَّلَوَاتِ وَالصَّلَاةِ الْوُسْطَىٰ ﴾",
                          PRAYER_AR[i], g_fazakkir.prayer_times[i]);
                 broadcast_tg(g_fazakkir.prayer_recipient_mode, msg);
-                if (g_fazakkir.prayer_repeat_min > 0) {
-                    s_repeat_at[i] = now + (time_t)g_fazakkir.prayer_repeat_min * 60;
+                if (g_fazakkir.prayer_repeat_min > 0 && diff_min < g_fazakkir.prayer_repeat_min) {
+                    s_repeat_at[i] = now + (time_t)(g_fazakkir.prayer_repeat_min - diff_min) * 60;
                 }
-                apply_prayer_restriction(i, now);
+                if (in_window) {
+                    apply_prayer_restriction(i, now, diff_min);
+                }
             }
 
             if (s_repeat_at[i] > 0 && now >= s_repeat_at[i]) {

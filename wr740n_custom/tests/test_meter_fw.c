@@ -428,6 +428,95 @@ static void test_fazakkir_empty_arrays_do_not_bleed(void) {
     printf("[PASS] test_fazakkir_empty_arrays_do_not_bleed\n");
 }
 
+static void test_fazakkir_prayer_speed_and_window_reload(void) {
+    memset(&g_config, 0, sizeof(g_config));
+    g_config.auto_reboot_tz = 2;
+    g_config.wan_down_kbps = 35000;
+    g_config.wan_up_kbps = 10000;
+
+    memset(g_devices, 0, sizeof(g_devices));
+    g_device_count = 2;
+    snprintf(g_devices[0].mac, sizeof(g_devices[0].mac), "98:9C:57:C7:3D:DA");
+    snprintf(g_devices[0].ip, sizeof(g_devices[0].ip), "5.5.5.51");
+    g_devices[0].online = true;
+    g_devices[0].cap_down_kbps = 5000;
+    g_devices[0].cap_up_kbps = 1500;
+
+    snprintf(g_devices[1].mac, sizeof(g_devices[1].mac), "46:76:1D:63:04:72");
+    snprintf(g_devices[1].ip, sizeof(g_devices[1].ip), "5.5.5.26");
+    g_devices[1].online = true;
+    g_devices[1].gaming_mode = true;
+    g_devices[1].speed_unlocked = true;
+    g_devices[1].cap_down_kbps = 2500;
+    g_devices[1].cap_up_kbps = 1200;
+
+    s_mock_fazakkir_cfg =
+        "{\n"
+        "  \"prayer_enabled\": true,\n"
+        "  \"prayer_on\": [true, true, true, true, true],\n"
+        "  \"prayer_offset\": [0, 1, 0, 0, 0],\n"
+        "  \"prayer_recipient_mode\": 0,\n"
+        "  \"prayer_repeat_min\": 0,\n"
+        "  \"prayer_action\": 2,\n"
+        "  \"prayer_kbps\": 5,\n"
+        "  \"prayer_dur_min\": 15,\n"
+        "  \"prayer_macs\": [\"98:9C:57:C7:3D:DA\", \"46:76:1D:63:04:72\"],\n"
+        "  \"azkar_enabled\": false,\n"
+        "  \"cards\": []\n"
+        "}\n";
+    fazakkir_init();
+
+    /* Pick current UTC+2 wall time - 2 minutes so fazakkir_reload() (which uses time(NULL)) is inside the 15m window */
+    time_t now = time(NULL);
+    time_t local_start = now + (time_t)g_config.auto_reboot_tz * 3600 - 120;
+    struct tm tm_s;
+    gmtime_r(&local_start, &tm_s);
+    snprintf(g_fazakkir.prayer_date, sizeof(g_fazakkir.prayer_date), "%04d-%02d-%02d",
+             tm_s.tm_year + 1900, tm_s.tm_mon + 1, tm_s.tm_mday);
+    /* Subtract 1 min because prayer_offset[1] = 1 */
+    int target_m = tm_s.tm_hour * 60 + tm_s.tm_min - 1;
+    if (target_m < 0) target_m += 1440;
+    snprintf(g_fazakkir.prayer_times[1], sizeof(g_fazakkir.prayer_times[1]), "%02d:%02d",
+             target_m / 60, target_m % 60);
+
+    /* 1. Must catch prayer even if tick runs 2 minutes into the 15-minute window */
+    g_tc_dirty = false;
+    fazakkir_tick(now);
+    assert(g_fazakkir.prayer_active_idx == 1);
+    assert(g_devices[0].cap_down_kbps == 5);
+    assert(g_devices[1].cap_down_kbps == 5);
+    assert(g_devices[1].speed_unlocked == false);
+    assert(g_tc_dirty == true);
+
+    /* 2. fw_apply_tc must emit 5kbit (not 64kbit) for 5 Kbps cap */
+    s_cmd_cnt = 0;
+    fw_apply_tc(g_devices, g_device_count, "br-lan", "pppoe-wan",
+                g_config.wan_down_kbps, g_config.wan_up_kbps);
+    bool found_5kbit = false, found_64kbit = false;
+    for (int i = 0; i < s_cmd_cnt; i++) {
+        if (strstr(s_cmds[i], "rate 5kbit ceil 5kbit")) found_5kbit = true;
+        if (strstr(s_cmds[i], "rate 64kbit")) found_64kbit = true;
+    }
+    assert(found_5kbit == true);
+    assert(found_64kbit == false);
+
+    /* 3. Reloading config during active window must keep restriction active */
+    fazakkir_reload();
+    assert(g_fazakkir.prayer_active_idx == 1);
+    assert(g_devices[0].cap_down_kbps == 5);
+    assert(g_devices[1].cap_down_kbps == 5);
+    s_mock_fazakkir_cfg = NULL;
+
+    /* 4. After window ends (11:50 + 15m = 12:05 -> +13m from 11:52), speeds restore */
+    fazakkir_tick(now + 13 * 60);
+    assert(g_fazakkir.prayer_active_idx == -1);
+    assert(g_devices[0].cap_down_kbps == 5000);
+    assert(g_devices[1].cap_down_kbps == 2500);
+    assert(g_devices[1].speed_unlocked == true);
+
+    printf("[PASS] test_fazakkir_prayer_speed_and_window_reload\n");
+}
+
 int main(void) {
     test_htb_global_and_headroom();
     test_ipt_ip_reuse_and_no_fork_storm();
@@ -436,6 +525,7 @@ int main(void) {
     test_ipv6_neigh_does_not_overwrite_ipv4();
     test_vip_counting_wan_total_and_fractional_scale();
     test_fazakkir_empty_arrays_do_not_bleed();
+    test_fazakkir_prayer_speed_and_window_reload();
     printf("ALL test_meter_fw PASSED!\n");
     return 0;
 }

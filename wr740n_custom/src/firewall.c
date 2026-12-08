@@ -276,7 +276,7 @@ static uint32_t compensate_goodput_kbps(uint32_t target_kbps, bool is_dl) {
     if (target_kbps == 0) return 0;
     uint64_t pct = is_dl ? 106ULL : 102ULL;
     uint64_t comp = ((uint64_t)target_kbps * pct + 50ULL) / 100ULL;
-    if (comp < 64ULL) comp = 64ULL;
+    if (comp < 5ULL) comp = 5ULL;
     if (comp > 1000000ULL) comp = 1000000ULL;
     return (uint32_t)comp;
 }
@@ -361,9 +361,9 @@ static void apply_dir_htb(rmeter_device_t *devs, int count, const char *ifname,
         unsigned int cid = 0x10U + (unsigned int)i;
         uint32_t cap_wire = compensate_goodput_kbps(cap, is_dl);
         uint32_t ceil_k = (cap_wire > 0) ? ((wan_capped && cap_wire > root_wire) ? root_wire : cap_wire) : root_wire;
-        if (ceil_k < 64) ceil_k = 64;
+        if (ceil_k < 5) ceil_k = 5;
         uint32_t rate_k = (cap_wire > 0) ? ceil_k : (devs[i].gaming_mode ? vip_share : def_rate);
-        if (rate_k < 64) rate_k = 64;
+        if (rate_k < 5) rate_k = 5;
         if (rate_k > ceil_k) rate_k = ceil_k;
         uint32_t dev_burst = calc_htb_burst(ceil_k);
         uint32_t dev_q = calc_htb_quantum(rate_k);
