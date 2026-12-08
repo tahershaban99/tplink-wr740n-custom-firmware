@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>RouterMeter — لوحة التحكم بالراوتر</title>
+<title>مورا راوتر — لوحة التحكم بالراوتر</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Alexandria:wght@400;500;600;700&family=Almarai:wght@400;700&family=Cairo:wght@400;600;700&family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Readex+Pro:wght@400;500;600;700&family=Rubik:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -90,9 +90,10 @@ body{
 }
 .brand{display:flex;align-items:center;gap:9px;min-width:0}
 .logo{
-  width:30px;height:30px;border-radius:var(--r-sm);background:var(--pri);color:var(--pri-fg);
-  display:grid;place-items:center;font-weight:700;font-size:13.5px;flex-shrink:0;
+  width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,var(--pri),var(--acc));color:#fff;
+  display:grid;place-items:center;font-weight:700;font-size:13.5px;flex-shrink:0;box-shadow:0 2px 8px var(--pri-soft);
 }
+.mora-mark{font-family:var(--font-mono);font-size:11px;font-weight:700;letter-spacing:-.02em;padding:1px 6px;border-radius:99px;background:var(--pri-soft);color:var(--pri);direction:ltr;unicode-bidi:isolate}
 .brand h1{font-size:calc(13.5px * var(--fs-k,1));font-weight:700;display:flex;align-items:center;gap:6px;white-space:nowrap}
 .ver-tag{font-size:10px;font-weight:600;padding:1px 6px;border-radius:4px;background:var(--pri-soft);color:var(--pri)}
 .brand small{display:block;font-size:calc(10.5px * var(--fs-k,1));color:var(--muted);white-space:nowrap}
@@ -307,8 +308,11 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
 <body>
 
 <div id="loginView" class="login-box hide">
-  <div class="logo" style="margin:0 auto 10px;width:44px;height:44px;font-size:18px">R</div>
-  <h2 style="margin-bottom:4px;font-size:16px">RouterMeter OS</h2>
+  <div class="logo" style="margin:0 auto 10px;width:54px;height:54px;border-radius:14px">
+    <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5a9.5 9.5 0 0 1 14 0"/><path d="M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19" r="1.4" fill="currentColor" stroke="none"/><path d="M4 7.5l4-3 4 3 4-3 4 3" opacity=".85"/></svg>
+  </div>
+  <div class="mora-mark" style="display:inline-block;font-size:12.5px;padding:2px 10px;margin-bottom:6px">'MoRa</div>
+  <h2 style="margin-bottom:4px;font-size:17px">مورا راوتر — MoRa OS</h2>
   <p style="color:var(--muted);font-size:12px;margin-bottom:16px">لوحة إدارة السرعات والباقات — TL-WR740N v4</p>
   <form id="loginForm" autocomplete="off">
     <div class="fg" style="text-align:right"><label>اسم المستخدم</label><input class="inp" id="lUser" value="admin" required></div>
@@ -321,10 +325,12 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
 <div id="appView" class="hide">
   <header class="hdr">
     <div class="brand">
-      <div class="logo">R</div>
+      <div class="logo" title="'MoRa">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5a9.5 9.5 0 0 1 14 0"/><path d="M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19" r="1.4" fill="currentColor" stroke="none"/><path d="M4 7.5l4-3 4 3 4-3 4 3" opacity=".85"/></svg>
+      </div>
       <div>
-        <h1>راوتر ميتر <span class="ver-tag num" id="fwVer">v1.0</span></h1>
-        <small>TL-WR740N v4 • <span class="code" id="hdrWan">eth1</span> • <span id="hdrUp">0د</span></small>
+        <h1>مورا راوتر <span class="mora-mark">'MoRa</span> <span class="ver-tag num" id="fwVer">v1.0</span></h1>
+        <small>TL-WR740N v4 • <span class="code" id="hdrWan">eth1</span></small>
       </div>
     </div>
     <div class="hdr-ctrl">
@@ -537,8 +543,8 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
           </div>
         </div>
         <div class="kv-list" style="grid-template-columns:repeat(auto-fit,minmax(175px,1fr))">
-          <div class="kv"><small>نوع ومنفذ الاتصال (WAN)</small><strong id="ovWanIf">WAN</strong> <span style="font-size:11px;color:var(--muted)" id="ovWanState">-</span></div>
-          <div class="kv"><small>عنوان الإنترنت (WAN IP)</small><strong class="code" id="ovWanIp">-</strong> <span style="font-size:11px;color:var(--muted)" id="ovWanGw">GW: -</span></div>
+          <div class="kv"><small>نوع ومنفذ الاتصال (WAN)</small><strong id="ovWanIf">WAN</strong><div id="ovWanState" style="font-size:11.5px;font-weight:700;color:var(--acc);margin-top:3px">-</div></div>
+          <div class="kv"><small>عنوان الإنترنت (WAN IP)</small><strong class="code" id="ovWanIp">-</strong><div class="code" id="ovWanGw" style="font-size:11px;color:var(--muted);margin-top:3px">GW: -</div></div>
           <div class="kv"><small>عنوان الراوتر (LAN IP)</small><strong class="code" id="ovLanIp">192.168.1.1</strong></div>
           <div class="kv"><small>الأجهزة المتصلة (LAN)</small><strong id="ovLanCnt">0 متصل</strong></div>
           <div class="kv"><small>حالة الوايفاي</small><strong id="ovWifiInfo">Wi-Fi • 2.4GHz</strong></div>
@@ -1057,8 +1063,17 @@ function fmtBytes(b){
   return gb>=1 ? gb.toFixed(2)+' GB' : mb.toFixed(1)+' MB';
 }
 function fmtUptime(s){
+  if(s<60) return s+'ث';
   const d=Math.floor(s/86400),h=Math.floor((s%86400)/3600),m=Math.floor((s%3600)/60);
   return (d?d+'ي ':'')+(h?h+'س ':'')+m+'د';
+}
+function fmtTime12(v){
+  if(!v||typeof v!=='string')return '-';
+  const m=v.trim().match(/^(?:(\d{4}-\d{2}-\d{2})\s+)?(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if(!m)return v;
+  const h24=parseInt(m[2],10), ap=h24>=12?'PM':'AM', h12=(h24%12)||12;
+  const t=h12+':'+m[3]+(m[4]!==undefined?(':'+m[4]):'')+' '+ap;
+  return m[1]?(m[1]+' '+t):t;
 }
 function fmtDur(s){
   if(!s||s<=0)return '-';
@@ -1239,11 +1254,11 @@ function render(){
   $('fwVer').textContent='v'+(S.fw_version||'1.0');
   $('hdrWan').textContent=S.wan_if||'eth1';
   const ups = S.uptime_s||0;
-  $('hdrUp').textContent=fmtUptime(ups);
+  if($('hdrUp')) $('hdrUp').textContent=fmtUptime(ups);
   if($('upDays')) $('upDays').textContent=Math.floor(ups/86400);
   if($('upHrs')) $('upHrs').textContent=Math.floor((ups%86400)/3600);
   if($('upMins')) $('upMins').textContent=Math.floor((ups%3600)/60);
-  if($('sideClock')) $('sideClock').textContent=S.router_time||'-';
+  if($('sideClock')) $('sideClock').textContent=S.router_time?fmtTime12(S.router_time):'-';
   if($('sbPrayerBox')){
     const pn=S.next_prayer_name||'', pt=S.next_prayer_time||'', pr=(S.next_prayer_rem_min!==undefined?S.next_prayer_rem_min:-1);
     if(pn && pr>=0){
@@ -1251,7 +1266,7 @@ function render(){
       const rTxt=ph>0?(ph+' س '+(pm>0?pm+' د':'')):(pm+' دقيقة');
       const soon=(pr<=15);
       $('sbPrayerName').textContent='صلاة '+pn;
-      $('sbPrayerTime').textContent=pt;
+      $('sbPrayerTime').textContent=fmtTime12(pt);
       $('sbPrayerRem').textContent='المتبقي: '+rTxt;
       $('sbPrayerRem').style.color=soon?'var(--warn)':'var(--muted)';
       $('sbPrayerBox').style.borderColor=soon?'var(--warn)':'';
@@ -1308,8 +1323,8 @@ function render(){
   $('sWifiSsid').textContent=S.wifi_disabled?'واي فاي معطّل':(S.wifi_ssid||'-');
   $('sWifiMeta').textContent=S.wifi_disabled?'CH - • -':('CH '+(S.wifi_channel||'auto')+' • '+freqTxt);
   $('sConnMeta').textContent='WAN: '+(S.wan_if||'-')+' • '+(S.wifi_txpower_dbm?S.wifi_txpower_dbm+' dBm':((S.wifi_clients||0)+' عملاء'));
-  if($('sysClock')) $('sysClock').textContent='الوقت: '+(S.router_time||'-')+(S.time_synced?'':' (غير متزامن)');
-  if($('ovClock')) $('ovClock').textContent=S.router_time||'-';
+  if($('sysClock')) $('sysClock').textContent='الوقت: '+(S.router_time?fmtTime12(S.router_time):'-')+(S.time_synced?'':' (غير متزامن)');
+  if($('ovClock')) $('ovClock').textContent=S.router_time?fmtTime12(S.router_time):'-';
 
   histD.push(td);if(histD.length>60)histD.shift();
   histU.push(tu);if(histU.length>60)histU.shift();
@@ -1391,7 +1406,10 @@ function updateOverview(td, tu, used, mq, onlineCnt){
   }else{
     $('ovWanIf').textContent=proto+' • '+(S.wan_if||'WAN').toUpperCase();
   }
-  $('ovWanState').textContent=(td+tu>0)?'• حركة بيانات نشطة':'• متصل وجاهز';
+  const wanUp=S.wan_uptime_s||0;
+  const wanOnline=isPpp?!!S.pppoe_up:!!S.wan_ip;
+  $('ovWanState').textContent=wanOnline?('⏱ مدة الاتصال: '+fmtUptime(wanUp)):'⏱ غير متصل';
+  $('ovWanState').style.color=wanOnline?'var(--acc)':'var(--warn)';
   $('ovWanIp').textContent=S.wan_ip||'غير متصل';
   $('ovWanIp').style.color=S.wan_ip?'var(--ok)':'var(--warn)';
   $('ovWanGw').textContent=S.wan_gw?('GW: '+S.wan_gw):'GW: -';
@@ -1910,7 +1928,7 @@ function renderPrayerGrid(times, onArr, offArr){
         <label style="font-size:11px;font-weight:700;cursor:pointer"><input type="checkbox" class="fz-pon" data-i="${i}" ${onArr[i]!==false?'checked':''}> ${nm}</label>
         <input class="tinp num fz-poff" data-i="${i}" type="number" min="-30" max="30" value="${offArr[i]||0}" style="width:44px;text-align:center" title="تعديل بالدقائق (±)">
       </div>
-      <strong class="num" style="font-size:14px;color:var(--pri)">${esc((times&&times[i])||'--:--')}</strong>
+      <strong class="num" style="font-size:14px;color:var(--pri)">${esc((times&&times[i])?fmtTime12(times[i]):'--:--')}</strong>
     </div>`).join('');
 }
 function renderFazakkirDevs(){

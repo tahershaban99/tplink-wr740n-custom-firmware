@@ -70,6 +70,35 @@ static char s_wan_gw[24] = "";
 static char s_wan_proto[16] = "dhcp";
 static char s_lan_ip[24] = "192.168.1.1";
 static bool s_pppoe_up = false;
+static char s_wan_conn_ip[24] = "";
+static char s_wan_conn_if[32] = "";
+static struct timespec s_wan_conn_since = {0, 0};
+static bool s_wan_conn_active = false;
+
+static void update_wan_conn_tracker(void) {
+    if (s_wan_ip[0] == '\0') {
+        s_wan_conn_active = false;
+        s_wan_conn_ip[0] = '\0';
+        s_wan_conn_if[0] = '\0';
+        return;
+    }
+    if (!s_wan_conn_active || strcmp(s_wan_conn_ip, s_wan_ip) != 0 ||
+        strcmp(s_wan_conn_if, g_wan_if) != 0) {
+        clock_gettime(CLOCK_MONOTONIC, &s_wan_conn_since);
+        snprintf(s_wan_conn_ip, sizeof(s_wan_conn_ip), "%s", s_wan_ip);
+        snprintf(s_wan_conn_if, sizeof(s_wan_conn_if), "%s", g_wan_if);
+        s_wan_conn_active = true;
+    }
+}
+
+static unsigned long get_wan_uptime_s(void) {
+    if (!s_wan_conn_active || s_wan_ip[0] == '\0') return 0;
+    struct timespec now_ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &now_ts) != 0) return 0;
+    return (now_ts.tv_sec >= s_wan_conn_since.tv_sec)
+               ? (unsigned long)(now_ts.tv_sec - s_wan_conn_since.tv_sec)
+               : 0;
+}
 
 static void norm_mac(const char *in, char *out, size_t sz) {
     if (!in || !out || sz < 18) return;
@@ -731,6 +760,7 @@ static void refresh_net_meta(void) {
     if (!s_wan_gw[0] && peer_gw[0]) snprintf(s_wan_gw, sizeof(s_wan_gw), "%s", peer_gw);
 
     s_pppoe_up = (strncmp(g_wan_if, "pppoe", 5) == 0 && s_wan_ip[0] != '\0');
+    update_wan_conn_tracker();
 }
 
 void meter_init(void) {
@@ -748,6 +778,20 @@ void meter_init(void) {
     }
     fw_detect_wan_if(g_wan_if, sizeof(g_wan_if));
     refresh_net_meta();
+    if (s_wan_conn_active) {
+        FILE *ufp = popen("ubus -S call network.interface.wan status 2>/dev/null", "r");
+        if (ufp) {
+            char ubuf[1024] = {0};
+            size_t un = fread(ubuf, 1, sizeof(ubuf) - 1, ufp);
+            ubuf[un] = '\0';
+            pclose(ufp);
+            uint64_t up_val = 0;
+            if (json_get_u64(ubuf, "uptime", &up_val) && up_val > 0 &&
+                s_wan_conn_since.tv_sec > (time_t)up_val) {
+                s_wan_conn_since.tv_sec -= (time_t)up_val;
+            }
+        }
+    }
     char p_idx[96];
     snprintf(p_idx, sizeof(p_idx), "/sys/class/net/%s/ifindex", g_wan_if);
     read_sys_u64(p_idx, &s_wan_ifindex);
@@ -1217,6 +1261,7 @@ void meter_write_ram_json(void) {
         fprintf(fp, "  \"lan_ip\": \"%s\",\n", s_lan_ip);
         fprintf(fp, "  \"pppoe_up\": %s,\n", s_pppoe_up ? "true" : "false");
         fprintf(fp, "  \"uptime_s\": %lu,\n", uptime_s);
+        fprintf(fp, "  \"wan_uptime_s\": %lu,\n", get_wan_uptime_s());
         fprintf(fp, "  \"ram_total_kb\": %lu,\n", ram_tot);
         fprintf(fp, "  \"ram_free_kb\": %lu,\n", ram_free);
         fprintf(fp, "  \"cpu_load\": %.2f,\n", cpu_load);
