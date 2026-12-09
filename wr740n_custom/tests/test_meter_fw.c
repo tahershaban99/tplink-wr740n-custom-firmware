@@ -500,6 +500,29 @@ static void test_fazakkir_prayer_speed_and_window_reload(void) {
     assert(found_5kbit == true);
     assert(found_64kbit == false);
 
+    /* Capped VIP device uses ECN-enabled fq_codel (target 15ms interval 150ms ecn),
+       while uncapped VIP device keeps low-latency target 5ms interval 50ms noecn */
+    bool found_vip_ecn = false;
+    for (int i = 0; i < s_cmd_cnt; i++) {
+        if (strstr(s_cmds[i], "5.5.5.26") && strstr(s_cmds[i], "target 15ms interval 150ms ecn")) {
+            found_vip_ecn = true;
+        }
+    }
+    assert(found_vip_ecn == true);
+
+    g_devices[1].speed_unlocked = true;
+    s_cmd_cnt = 0;
+    fw_apply_tc(g_devices, g_device_count, "br-lan", "pppoe-wan",
+                g_config.wan_down_kbps, g_config.wan_up_kbps);
+    bool found_vip_noecn = false;
+    for (int i = 0; i < s_cmd_cnt; i++) {
+        if (strstr(s_cmds[i], "5.5.5.26") && strstr(s_cmds[i], "target 5ms interval 50ms noecn")) {
+            found_vip_noecn = true;
+        }
+    }
+    assert(found_vip_noecn == true);
+    g_devices[1].speed_unlocked = false;
+
     /* 3. Reloading config during active window must keep restriction active */
     fazakkir_reload();
     assert(g_fazakkir.prayer_active_idx == 1);

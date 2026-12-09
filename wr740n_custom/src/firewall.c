@@ -368,48 +368,32 @@ static void apply_dir_htb(rmeter_device_t *devs, int count, const char *ifname,
         uint32_t dev_burst = calc_htb_burst(ceil_k);
         uint32_t dev_q = calc_htb_quantum(rate_k);
         int prio = devs[i].gaming_mode ? 1 : 3;
+        const char *qdisc_spec = devs[i].gaming_mode
+            ? (cap > 0 ? "fq_codel limit 300 quantum 1514 target 15ms interval 150ms ecn"
+                       : "fq_codel limit 300 quantum 1514 target 5ms interval 50ms noecn")
+            : "sfq perturb 10";
 
         if (is_dl) {
             /* Build combined class + filter + qdisc in a single shell invocation to halve fork overhead */
-            if (devs[i].gaming_mode) {
-                snprintf(cmd, sizeof(cmd),
-                         "tc class add dev %s parent %d:1 classid %d:%x htb rate %ukbit ceil %ukbit burst %u cburst %u quantum %u prio %d && "
-                         "tc filter add dev %s protocol ip parent %d:0 prio 2 u32 match ip dst %s/32 flowid %d:%x && "
-                         "(tc qdisc add dev %s parent %d:%x handle %x: fq_codel limit 300 quantum 1514 target 5ms interval 50ms noecn 2>/dev/null || true)",
-                         ifname, major, major, cid, rate_k, ceil_k, dev_burst, dev_burst, dev_q, prio,
-                         ifname, major, devs[i].ip, major, cid,
-                         ifname, major, cid, cid);
-            } else {
-                snprintf(cmd, sizeof(cmd),
-                         "tc class add dev %s parent %d:1 classid %d:%x htb rate %ukbit ceil %ukbit burst %u cburst %u quantum %u prio %d && "
-                         "tc filter add dev %s protocol ip parent %d:0 prio 2 u32 match ip dst %s/32 flowid %d:%x && "
-                         "(tc qdisc add dev %s parent %d:%x handle %x: sfq perturb 10 2>/dev/null || true)",
-                         ifname, major, major, cid, rate_k, ceil_k, dev_burst, dev_burst, dev_q, prio,
-                         ifname, major, devs[i].ip, major, cid,
-                         ifname, major, cid, cid);
-            }
+            snprintf(cmd, sizeof(cmd),
+                     "tc class add dev %s parent %d:1 classid %d:%x htb rate %ukbit ceil %ukbit burst %u cburst %u quantum %u prio %d && "
+                     "tc filter add dev %s protocol ip parent %d:0 prio 2 u32 match ip dst %s/32 flowid %d:%x && "
+                     "(tc qdisc add dev %s parent %d:%x handle %x: %s 2>/dev/null || true)",
+                     ifname, major, major, cid, rate_k, ceil_k, dev_burst, dev_burst, dev_q, prio,
+                     ifname, major, devs[i].ip, major, cid,
+                     ifname, major, cid, cid, qdisc_spec);
         } else {
             snprintf(cmd, sizeof(cmd),
                      "iptables -t mangle -A RMETER_MARK -s %s -j MARK --set-mark 0x%x 2>/dev/null",
                      devs[i].ip, cid);
             run_cmd(cmd);
-            if (devs[i].gaming_mode) {
-                snprintf(cmd, sizeof(cmd),
-                         "tc class add dev %s parent %d:1 classid %d:%x htb rate %ukbit ceil %ukbit burst %u cburst %u quantum %u prio %d && "
-                         "tc filter add dev %s protocol ip parent %d:0 prio 2 handle 0x%x fw flowid %d:%x && "
-                         "(tc qdisc add dev %s parent %d:%x handle %x: fq_codel limit 300 quantum 1514 target 5ms interval 50ms noecn 2>/dev/null || true)",
-                         ifname, major, major, cid, rate_k, ceil_k, dev_burst, dev_burst, dev_q, prio,
-                         ifname, major, cid, major, cid,
-                         ifname, major, cid, cid);
-            } else {
-                snprintf(cmd, sizeof(cmd),
-                         "tc class add dev %s parent %d:1 classid %d:%x htb rate %ukbit ceil %ukbit burst %u cburst %u quantum %u prio %d && "
-                         "tc filter add dev %s protocol ip parent %d:0 prio 2 handle 0x%x fw flowid %d:%x && "
-                         "(tc qdisc add dev %s parent %d:%x handle %x: sfq perturb 10 2>/dev/null || true)",
-                         ifname, major, major, cid, rate_k, ceil_k, dev_burst, dev_burst, dev_q, prio,
-                         ifname, major, cid, major, cid,
-                         ifname, major, cid, cid);
-            }
+            snprintf(cmd, sizeof(cmd),
+                     "tc class add dev %s parent %d:1 classid %d:%x htb rate %ukbit ceil %ukbit burst %u cburst %u quantum %u prio %d && "
+                     "tc filter add dev %s protocol ip parent %d:0 prio 2 handle 0x%x fw flowid %d:%x && "
+                     "(tc qdisc add dev %s parent %d:%x handle %x: %s 2>/dev/null || true)",
+                     ifname, major, major, cid, rate_k, ceil_k, dev_burst, dev_burst, dev_q, prio,
+                     ifname, major, cid, major, cid,
+                     ifname, major, cid, cid, qdisc_spec);
         }
         run_cmd(cmd);
     }

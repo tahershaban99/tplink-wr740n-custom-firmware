@@ -1,2 +1,2 @@
-8514ced203ecfaeca4914e27b1fd2ae76d2a989a7ea476670216eadfcba1bebd  routermeter-wr740n-v4-sysupgrade.bin
-236a3ceb43463b65bc20e0613fc339504d70db0f61a3e547ddd1218241f4dc1e  routermeter-wr740n-v4-factory.bin
+036c1d655322576ff5d25d7f14d0d41ba5d4c169943fc7cb31e671434d1b9619  routermeter-wr740n-v4-sysupgrade.bin
+d0c606f83221f13123d379cf52e7bc955f35d96ccafcb0ffebbb5ef69feaaaf7  routermeter-wr740n-v4-factory.bin
