@@ -164,15 +164,53 @@ void fw_ensure_device_rules(rmeter_device_t *devs, int count) {
 void fw_read_counters_stream(rmeter_device_t *devs, int count, FILE *fp) {
     bool dl_ok = false, ul_ok = false;
     int n_devs = (count > RMETER_MAX_DEVICES) ? RMETER_MAX_DEVICES : count;
+    int tc_idx = -1;
 
-    enum { MODE_NONE = 0, MODE_IPT_DL, MODE_IPT_UL } mode = MODE_NONE;
+    for (int i = 0; i < n_devs; i++) {
+        devs[i].tc_delta_up = 0;
+        devs[i].tc_delta_down = 0;
+        devs[i].has_tc_up = false;
+        devs[i].has_tc_down = false;
+    }
+
+    enum { MODE_NONE = 0, MODE_IPT_DL, MODE_IPT_UL, MODE_TC_DL, MODE_TC_UL } mode = MODE_NONE;
 
     if (fp && n_devs > 0) {
         char line[512];
         while (fgets(line, sizeof(line), fp)) {
-            if (strncmp(line, "Chain RMETER_DL", 15) == 0) { mode = MODE_IPT_DL; continue; }
-            if (strncmp(line, "Chain RMETER_UL", 15) == 0) { mode = MODE_IPT_UL; continue; }
-            if (strncmp(line, "__RMETER_TC_", 12) == 0) { mode = MODE_NONE; continue; }
+            if (strncmp(line, "Chain RMETER_DL", 15) == 0) { mode = MODE_IPT_DL; tc_idx = -1; continue; }
+            if (strncmp(line, "Chain RMETER_UL", 15) == 0) { mode = MODE_IPT_UL; tc_idx = -1; continue; }
+            if (strncmp(line, "__RMETER_TC_DL__", 16) == 0) { mode = MODE_TC_DL; tc_idx = -1; continue; }
+            if (strncmp(line, "__RMETER_TC_UL__", 16) == 0) { mode = MODE_TC_UL; tc_idx = -1; continue; }
+            if (strncmp(line, "__RMETER_TC_", 12) == 0) { mode = MODE_NONE; tc_idx = -1; continue; }
+
+            if (mode == MODE_TC_DL || mode == MODE_TC_UL) {
+                unsigned int maj = 0, cid = 0;
+                if (sscanf(line, " class htb %u:%x ", &maj, &cid) == 2) {
+                    tc_idx = (cid >= 0x10U && (int)(cid - 0x10U) < n_devs) ? (int)(cid - 0x10U) : -1;
+                    continue;
+                }
+                unsigned long long sent_bytes = 0;
+                if (tc_idx >= 0 && sscanf(line, " Sent %llu bytes", &sent_bytes) == 1) {
+                    if (mode == MODE_TC_DL) {
+                        uint64_t d = (sent_bytes >= devs[tc_idx].prev_tc_down)
+                                         ? (sent_bytes - devs[tc_idx].prev_tc_down)
+                                         : (uint64_t)sent_bytes;
+                        devs[tc_idx].tc_delta_down = d;
+                        devs[tc_idx].prev_tc_down = sent_bytes;
+                        devs[tc_idx].has_tc_down = true;
+                    } else {
+                        uint64_t d = (sent_bytes >= devs[tc_idx].prev_tc_up)
+                                         ? (sent_bytes - devs[tc_idx].prev_tc_up)
+                                         : (uint64_t)sent_bytes;
+                        devs[tc_idx].tc_delta_up = d;
+                        devs[tc_idx].prev_tc_up = sent_bytes;
+                        devs[tc_idx].has_tc_up = true;
+                    }
+                    tc_idx = -1;
+                }
+                continue;
+            }
 
             if (mode == MODE_IPT_DL || mode == MODE_IPT_UL) {
                 if (strncmp(line, "Chain ", 6) == 0 || strstr(line, "pkts")) continue;
@@ -218,9 +256,19 @@ void fw_read_counters_stream(rmeter_device_t *devs, int count, FILE *fp) {
 }
 
 void fw_read_counters(rmeter_device_t *devs, int count, const char *lan_if, const char *wan_if) {
-    (void)lan_if;
-    (void)wan_if;
-    FILE *fp = popen("iptables -L RMETER_DL -v -n -x 2>/dev/null; iptables -L RMETER_UL -v -n -x 2>/dev/null", "r");
+    char cmd[320];
+    snprintf(cmd, sizeof(cmd),
+             "iptables -L RMETER_DL -v -n -x 2>/dev/null; "
+             "iptables -L RMETER_UL -v -n -x 2>/dev/null; "
+             "echo __RMETER_TC_DL__; %s%s%s"
+             "echo __RMETER_TC_UL__; %s%s%s",
+             (lan_if && lan_if[0]) ? "tc -s class show dev " : "",
+             (lan_if && lan_if[0]) ? lan_if : "",
+             (lan_if && lan_if[0]) ? " 2>/dev/null; " : "",
+             (wan_if && wan_if[0]) ? "tc -s class show dev " : "",
+             (wan_if && wan_if[0]) ? wan_if : "",
+             (wan_if && wan_if[0]) ? " 2>/dev/null" : "");
+    FILE *fp = popen(cmd, "r");
     fw_read_counters_stream(devs, count, fp);
     if (fp) pclose(fp);
 }
@@ -281,10 +329,10 @@ static uint32_t compensate_goodput_kbps(uint32_t target_kbps, bool is_dl) {
     return (uint32_t)comp;
 }
 
-/* ~20 ms token bucket burst clamped to [16k, 64k] to prevent tick-interval starvation on HZ=100 MIPS */
+/* ~20 ms token bucket burst clamped to [4k, 64k] to prevent tick-interval starvation on HZ=100 MIPS without low-rate spikes */
 static uint32_t calc_htb_burst(uint32_t wire_kbps) {
     uint64_t b = ((uint64_t)wire_kbps * 1000ULL / 8ULL) / 50ULL;
-    if (b < 16384ULL) b = 16384ULL;
+    if (b < 4096ULL) b = 4096ULL;
     if (b > 65536ULL) b = 65536ULL;
     return (uint32_t)b;
 }
@@ -336,8 +384,9 @@ static void apply_dir_htb(rmeter_device_t *devs, int count, const char *ifname,
     if (run_cmd(cmd) != 0) return;
 
     snprintf(cmd, sizeof(cmd),
+             "tc qdisc add dev %s parent %d:999 handle 999: fq_codel limit 300 quantum 1514 target 15ms interval 150ms ecn 2>/dev/null || "
              "tc qdisc add dev %s parent %d:999 handle 999: sfq perturb 10 2>/dev/null || true",
-             ifname, major);
+             ifname, major, ifname, major);
     run_cmd(cmd);
 
     if (vip_cnt > 0) {
@@ -368,10 +417,9 @@ static void apply_dir_htb(rmeter_device_t *devs, int count, const char *ifname,
         uint32_t dev_burst = calc_htb_burst(ceil_k);
         uint32_t dev_q = calc_htb_quantum(rate_k);
         int prio = devs[i].gaming_mode ? 1 : 3;
-        const char *qdisc_spec = devs[i].gaming_mode
-            ? (cap > 0 ? "fq_codel limit 300 quantum 1514 target 15ms interval 150ms ecn"
-                       : "fq_codel limit 300 quantum 1514 target 5ms interval 50ms noecn")
-            : "sfq perturb 10";
+        const char *qdisc_spec = (devs[i].gaming_mode && cap == 0)
+            ? "fq_codel limit 300 quantum 1514 target 5ms interval 50ms noecn"
+            : "fq_codel limit 300 quantum 1514 target 15ms interval 150ms ecn";
 
         if (is_dl) {
             /* Build combined class + filter + qdisc in a single shell invocation to halve fork overhead */
@@ -412,6 +460,14 @@ void fw_apply_tc(rmeter_device_t *devs, int count, const char *lan_if, const cha
 
     char cmd[256];
     /* Always clear old qdiscs & upload marks first */
+    for (int i = 0; i < count; i++) {
+        devs[i].prev_tc_up = 0;
+        devs[i].prev_tc_down = 0;
+        devs[i].tc_delta_up = 0;
+        devs[i].tc_delta_down = 0;
+        devs[i].has_tc_up = false;
+        devs[i].has_tc_down = false;
+    }
     snprintf(cmd, sizeof(cmd), "tc qdisc del dev %s root 2>/dev/null", lan_if);
     run_cmd(cmd);
     snprintf(cmd, sizeof(cmd), "tc qdisc del dev %s root 2>/dev/null", wan_if);

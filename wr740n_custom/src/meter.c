@@ -994,8 +994,10 @@ void meter_tick(double dt_sec) {
         g_devices[i].down_bytes = prev_down[i] + scale_delta_bp(raw_dd, &s_dn_rem[i]);
         total_raw_bytes += g_devices[i].up_bytes + g_devices[i].down_bytes;
 
-        uint32_t inst_up = calc_clamped_bps(raw_du, ipt_dt);
-        uint32_t inst_dn = calc_clamped_bps(raw_dd, ipt_dt);
+        uint64_t spd_du = g_devices[i].has_tc_up ? g_devices[i].tc_delta_up : raw_du;
+        uint64_t spd_dd = g_devices[i].has_tc_down ? g_devices[i].tc_delta_down : raw_dd;
+        uint32_t inst_up = calc_clamped_bps(spd_du, ipt_dt);
+        uint32_t inst_dn = calc_clamped_bps(spd_dd, ipt_dt);
 
         g_devices[i].cur_up_bps = smooth_bps(g_devices[i].cur_up_bps, inst_up);
         g_devices[i].cur_down_bps = smooth_bps(g_devices[i].cur_down_bps, inst_dn);

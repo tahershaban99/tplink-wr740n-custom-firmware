@@ -40,6 +40,12 @@ typedef struct {
 
     uint64_t prev_ipt_up;      /* last raw iptables byte counter */
     uint64_t prev_ipt_down;    /* last raw iptables byte counter */
+    uint64_t prev_tc_up;       /* last tc class Sent byte counter (upload) */
+    uint64_t prev_tc_down;     /* last tc class Sent byte counter (download) */
+    uint64_t tc_delta_up;      /* post-HTB upload bytes this tick */
+    uint64_t tc_delta_down;    /* post-HTB download bytes this tick */
+    bool     has_tc_up;        /* true if 2:cid class observed in tc -s */
+    bool     has_tc_down;      /* true if 1:cid class observed in tc -s */
     char ipt_ip[16];           /* IP currently ensured in RMETER_DL/UL */
 
     bool online;

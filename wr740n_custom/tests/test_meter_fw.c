@@ -144,6 +144,21 @@ FILE *__wrap_popen(const char *cmd, const char *type) {
         rewind(f);
         return f;
     }
+    if (cmd && strstr(cmd, "__RMETER_TC_DL__")) {
+        FILE *f = tmpfile();
+        fprintf(f, "Chain RMETER_DL (1 references)\n pkts bytes target prot opt in out source destination\n");
+        for (int i = 0; i < s_dl_cnt; i++) {
+            fprintf(f, " 100 %llu RETURN all -- !br-lan br-lan 0.0.0.0/0 %s\n",
+                    (unsigned long long)s_dl_bytes[i], s_dl_ips[i]);
+        }
+        fprintf(f, "Chain RMETER_UL (1 references)\n pkts bytes target prot opt in out source destination\n");
+        for (int i = 0; i < s_ul_cnt; i++) {
+            fprintf(f, " 100 %llu RETURN all -- br-lan !br-lan %s 0.0.0.0/0\n",
+                    (unsigned long long)s_ul_bytes[i], s_ul_ips[i]);
+        }
+        rewind(f);
+        return f;
+    }
     if (cmd && (strstr(cmd, "iwinfo") || strstr(cmd, "ip route") || strstr(cmd, "neigh show"))) {
         FILE *f = tmpfile();
         if (strstr(cmd, "ip route")) fprintf(f, "default via 2.2.2.2 dev eth1\n");
@@ -540,6 +555,59 @@ static void test_fazakkir_prayer_speed_and_window_reload(void) {
     printf("[PASS] test_fazakkir_prayer_speed_and_window_reload\n");
 }
 
+static void test_post_htb_tc_speed_and_fq_codel(void) {
+    memset(&g_config, 0, sizeof(g_config));
+    memset(g_devices, 0, sizeof(g_devices));
+    g_device_count = 1;
+    snprintf(g_devices[0].mac, sizeof(g_devices[0].mac), "AA:BB:CC:DD:EE:11");
+    snprintf(g_devices[0].ip, sizeof(g_devices[0].ip), "192.168.1.77");
+    g_devices[0].online = true;
+    g_devices[0].cap_down_kbps = 3000;
+    g_devices[0].cap_up_kbps = 1500;
+
+    /* 1. Normal (non-VIP) capped device must use fq_codel (not tail-drop sfq only) */
+    s_cmd_cnt = 0;
+    fw_apply_tc(g_devices, g_device_count, "br-lan", "eth1", 0, 0);
+    bool found_fq_codel = false;
+    for (int i = 0; i < s_cmd_cnt; i++) {
+        if (strstr(s_cmds[i], "192.168.1.77") && strstr(s_cmds[i], "fq_codel")) {
+            found_fq_codel = true;
+        }
+    }
+    assert(found_fq_codel == true);
+
+    /* 2. Post-HTB tc class Sent bytes must drive cur_up_bps/cur_down_bps while iptables keeps quota bytes */
+    const char *stream_data =
+        "Chain RMETER_DL (1 references)\n"
+        " pkts bytes target prot opt in out source destination\n"
+        " 100 3000000 RETURN all -- !br-lan br-lan 0.0.0.0/0 192.168.1.77\n"
+        "Chain RMETER_UL (1 references)\n"
+        " pkts bytes target prot opt in out source destination\n"
+        " 100 1875000 RETURN all -- br-lan !br-lan 192.168.1.77 0.0.0.0/0\n"
+        "__RMETER_TC_DL__\n"
+        "class htb 1:10 parent 1:1 leaf 10: prio 3 rate 3180Kbit ceil 3180Kbit burst 7950b cburst 7950b\n"
+        " Sent 1125000 bytes 900 pkt (dropped 1200, overlimits 500 requeues 0)\n"
+        "__RMETER_TC_UL__\n"
+        "class htb 2:10 parent 2:1 leaf 10: prio 3 rate 1530Kbit ceil 1530Kbit burst 4096b cburst 4096b\n"
+        " Sent 562500 bytes 450 pkt (dropped 800, overlimits 300 requeues 0)\n";
+    FILE *fp = tmpfile();
+    fputs(stream_data, fp);
+    rewind(fp);
+    fw_read_counters_stream(g_devices, g_device_count, fp);
+    fclose(fp);
+
+    /* Quota counters still reflect iptables pre-drop bytes */
+    assert(g_devices[0].down_bytes == 3000000ULL);
+    assert(g_devices[0].up_bytes == 1875000ULL);
+    /* Post-HTB tc deltas reflect actual shaped Sent bytes (1125000 DL, 562500 UL) */
+    assert(g_devices[0].has_tc_down == true);
+    assert(g_devices[0].has_tc_up == true);
+    assert(g_devices[0].tc_delta_down == 1125000ULL);
+    assert(g_devices[0].tc_delta_up == 562500ULL);
+
+    printf("[PASS] test_post_htb_tc_speed_and_fq_codel\n");
+}
+
 int main(void) {
     test_htb_global_and_headroom();
     test_ipt_ip_reuse_and_no_fork_storm();
@@ -549,6 +617,7 @@ int main(void) {
     test_vip_counting_wan_total_and_fractional_scale();
     test_fazakkir_empty_arrays_do_not_bleed();
     test_fazakkir_prayer_speed_and_window_reload();
+    test_post_htb_tc_speed_and_fq_codel();
     printf("ALL test_meter_fw PASSED!\n");
     return 0;
 }
