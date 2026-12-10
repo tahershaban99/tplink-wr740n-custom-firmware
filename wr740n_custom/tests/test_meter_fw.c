@@ -680,6 +680,15 @@ static void test_hierarchical_vip_htb_and_udp_length(void) {
     assert(g_devices[0].tc_delta_down == 1600000ULL);
     assert(g_devices[0].tc_delta_up == 400000ULL);
 
+    /* 4. Second tick when idle: parent 1:10 (Sent 0) must NOT reset prev_tc_down[0] */
+    fp = tmpfile();
+    fputs(stream_data, fp);
+    rewind(fp);
+    fw_read_counters_stream(g_devices, g_device_count, fp);
+    fclose(fp);
+    assert(g_devices[0].tc_delta_down == 0ULL);
+    assert(g_devices[0].tc_delta_up == 0ULL);
+
     printf("[PASS] test_hierarchical_vip_htb_and_udp_length\n");
 }
 

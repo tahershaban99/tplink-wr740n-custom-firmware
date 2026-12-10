@@ -194,7 +194,8 @@ void fw_read_counters_stream(rmeter_device_t *devs, int count, FILE *fp) {
                     } else if (cid >= 0x100U && (int)(cid - 0x100U) < n_devs) {
                         tc_idx = (int)(cid - 0x100U);
                         tc_slot = 1;
-                    } else if (cid >= 0x10U && (int)(cid - 0x10U) < n_devs) {
+                    } else if (cid >= 0x10U && (int)(cid - 0x10U) < n_devs &&
+                               !devs[(int)(cid - 0x10U)].gaming_mode) {
                         tc_idx = (int)(cid - 0x10U);
                         tc_slot = 0;
                     } else {
