@@ -165,6 +165,7 @@ void fw_read_counters_stream(rmeter_device_t *devs, int count, FILE *fp) {
     bool dl_ok = false, ul_ok = false;
     int n_devs = (count > RMETER_MAX_DEVICES) ? RMETER_MAX_DEVICES : count;
     int tc_idx = -1;
+    int tc_slot = 0;
 
     for (int i = 0; i < n_devs; i++) {
         devs[i].tc_delta_up = 0;
@@ -187,24 +188,35 @@ void fw_read_counters_stream(rmeter_device_t *devs, int count, FILE *fp) {
             if (mode == MODE_TC_DL || mode == MODE_TC_UL) {
                 unsigned int maj = 0, cid = 0;
                 if (sscanf(line, " class htb %u:%x ", &maj, &cid) == 2) {
-                    tc_idx = (cid >= 0x10U && (int)(cid - 0x10U) < n_devs) ? (int)(cid - 0x10U) : -1;
+                    if (cid >= 0x200U && (int)(cid - 0x200U) < n_devs) {
+                        tc_idx = (int)(cid - 0x200U);
+                        tc_slot = 0;
+                    } else if (cid >= 0x100U && (int)(cid - 0x100U) < n_devs) {
+                        tc_idx = (int)(cid - 0x100U);
+                        tc_slot = 1;
+                    } else if (cid >= 0x10U && (int)(cid - 0x10U) < n_devs) {
+                        tc_idx = (int)(cid - 0x10U);
+                        tc_slot = 0;
+                    } else {
+                        tc_idx = -1;
+                    }
                     continue;
                 }
                 unsigned long long sent_bytes = 0;
                 if (tc_idx >= 0 && sscanf(line, " Sent %llu bytes", &sent_bytes) == 1) {
                     if (mode == MODE_TC_DL) {
-                        uint64_t d = (sent_bytes >= devs[tc_idx].prev_tc_down)
-                                         ? (sent_bytes - devs[tc_idx].prev_tc_down)
+                        uint64_t d = (sent_bytes >= devs[tc_idx].prev_tc_down[tc_slot])
+                                         ? (sent_bytes - devs[tc_idx].prev_tc_down[tc_slot])
                                          : (uint64_t)sent_bytes;
-                        devs[tc_idx].tc_delta_down = d;
-                        devs[tc_idx].prev_tc_down = sent_bytes;
+                        devs[tc_idx].tc_delta_down += d;
+                        devs[tc_idx].prev_tc_down[tc_slot] = sent_bytes;
                         devs[tc_idx].has_tc_down = true;
                     } else {
-                        uint64_t d = (sent_bytes >= devs[tc_idx].prev_tc_up)
-                                         ? (sent_bytes - devs[tc_idx].prev_tc_up)
+                        uint64_t d = (sent_bytes >= devs[tc_idx].prev_tc_up[tc_slot])
+                                         ? (sent_bytes - devs[tc_idx].prev_tc_up[tc_slot])
                                          : (uint64_t)sent_bytes;
-                        devs[tc_idx].tc_delta_up = d;
-                        devs[tc_idx].prev_tc_up = sent_bytes;
+                        devs[tc_idx].tc_delta_up += d;
+                        devs[tc_idx].prev_tc_up[tc_slot] = sent_bytes;
                         devs[tc_idx].has_tc_up = true;
                     }
                     tc_idx = -1;
@@ -275,7 +287,7 @@ void fw_read_counters(rmeter_device_t *devs, int count, const char *lan_if, cons
 
 static void add_vip_dscp_pair(const char *ip) {
     static const char *const specs[] = {
-        "-p udp",
+        "-p udp -m length --length 0:512",
         "-p icmp",
         "-p tcp -m length --length 0:300"
     };
@@ -367,7 +379,7 @@ static void apply_dir_htb(rmeter_device_t *devs, int count, const char *ifname,
     uint32_t root_burst = calc_htb_burst(root_wire);
     uint32_t def_burst = calc_htb_burst(root_wire);
     uint32_t def_q = calc_htb_quantum(def_rate);
-    char cmd[640];
+    char cmd[768];
 
     if (!is_dl) {
         run_cmd("iptables -t mangle -N RMETER_MARK 2>/dev/null || iptables -t mangle -F RMETER_MARK 2>/dev/null");
@@ -389,19 +401,6 @@ static void apply_dir_htb(rmeter_device_t *devs, int count, const char *ifname,
              ifname, major, ifname, major);
     run_cmd(cmd);
 
-    if (vip_cnt > 0) {
-        uint32_t fast_rate = (root_wire * 30U) / 100U;
-        if (fast_rate < 256) fast_rate = 256;
-        if (fast_rate > root_wire) fast_rate = root_wire;
-        snprintf(cmd, sizeof(cmd),
-                 "tc class add dev %s parent %d:1 classid %d:2 htb rate %ukbit ceil %ukbit burst %u cburst %u quantum 1514 prio 0 && "
-                 "tc qdisc add dev %s parent %d:2 handle 2: fq_codel limit 300 quantum 1514 target 5ms interval 50ms noecn 2>/dev/null ; "
-                 "tc filter add dev %s protocol ip parent %d:0 prio 1 u32 match ip tos 0xb8 0xfc flowid %d:2",
-                 ifname, major, major, fast_rate, root_wire, def_burst, root_burst,
-                 ifname, major, ifname, major, major);
-        run_cmd(cmd);
-    }
-
     for (int i = 0; i < count; i++) {
         if (devs[i].blocked || !ip_valid(devs[i].ip)) continue;
         uint32_t cap = devs[i].speed_unlocked ? 0 : (is_dl ? devs[i].cap_down_kbps : devs[i].cap_up_kbps);
@@ -416,18 +415,68 @@ static void apply_dir_htb(rmeter_device_t *devs, int count, const char *ifname,
         if (rate_k > ceil_k) rate_k = ceil_k;
         uint32_t dev_burst = calc_htb_burst(ceil_k);
         uint32_t dev_q = calc_htb_quantum(rate_k);
-        int prio = devs[i].gaming_mode ? 1 : 3;
-        const char *qdisc_spec = (devs[i].gaming_mode && cap == 0)
-            ? "fq_codel limit 300 quantum 1514 target 5ms interval 50ms noecn"
-            : "fq_codel limit 300 quantum 1514 target 15ms interval 150ms ecn";
+
+        if (devs[i].gaming_mode) {
+            /* Hierarchical per-device VIP: parent caps total speed at ceil_k, fast child gets prio 0 for games/ICMP */
+            unsigned int fast_cid = 0x100U + (unsigned int)i;
+            unsigned int bulk_cid = 0x200U + (unsigned int)i;
+            uint32_t fast_r = (rate_k * 30U) / 100U;
+            if (fast_r < 5) fast_r = 5;
+            if (fast_r > ceil_k) fast_r = ceil_k;
+            uint32_t bulk_r = (rate_k > fast_r) ? (rate_k - fast_r) : 5;
+            if (bulk_r < 5) bulk_r = 5;
+            const char *bulk_qdisc = (cap > 0)
+                ? "fq_codel limit 300 quantum 1514 target 15ms interval 150ms ecn"
+                : "fq_codel limit 300 quantum 1514 target 5ms interval 50ms noecn";
+
+            snprintf(cmd, sizeof(cmd),
+                     "tc class add dev %s parent %d:1 classid %d:%x htb rate %ukbit ceil %ukbit burst %u cburst %u quantum %u prio 1 && "
+                     "tc class add dev %s parent %d:%x classid %d:%x htb rate %ukbit ceil %ukbit burst %u cburst %u quantum 1514 prio 0 && "
+                     "tc class add dev %s parent %d:%x classid %d:%x htb rate %ukbit ceil %ukbit burst %u cburst %u quantum %u prio 3",
+                     ifname, major, major, cid, rate_k, ceil_k, dev_burst, dev_burst, dev_q,
+                     ifname, major, cid, major, fast_cid, fast_r, ceil_k, dev_burst, dev_burst,
+                     ifname, major, cid, major, bulk_cid, bulk_r, ceil_k, dev_burst, dev_burst, dev_q);
+            run_cmd(cmd);
+
+            if (is_dl) {
+                snprintf(cmd, sizeof(cmd),
+                         "tc filter add dev %s protocol ip parent %d:0 prio 1 u32 match ip dst %s/32 match ip tos 0xb8 0xfc flowid %d:%x && "
+                         "tc filter add dev %s protocol ip parent %d:0 prio 2 u32 match ip dst %s/32 flowid %d:%x && "
+                         "(tc qdisc add dev %s parent %d:%x handle %x: fq_codel limit 300 quantum 1514 target 5ms interval 50ms noecn 2>/dev/null || true) && "
+                         "(tc qdisc add dev %s parent %d:%x handle %x: %s 2>/dev/null || true)",
+                         ifname, major, devs[i].ip, major, fast_cid,
+                         ifname, major, devs[i].ip, major, bulk_cid,
+                         ifname, major, fast_cid, fast_cid,
+                         ifname, major, bulk_cid, bulk_cid, bulk_qdisc);
+            } else {
+                snprintf(cmd, sizeof(cmd),
+                         "iptables -t mangle -A RMETER_MARK -s %s -j MARK --set-mark 0x%x 2>/dev/null; "
+                         "iptables -t mangle -A RMETER_MARK -s %s -m dscp --dscp 46 -j MARK --set-mark 0x%x 2>/dev/null",
+                         devs[i].ip, bulk_cid, devs[i].ip, fast_cid);
+                run_cmd(cmd);
+                snprintf(cmd, sizeof(cmd),
+                         "tc filter add dev %s protocol ip parent %d:0 prio 2 handle 0x%x fw flowid %d:%x && "
+                         "tc filter add dev %s protocol ip parent %d:0 prio 2 handle 0x%x fw flowid %d:%x && "
+                         "(tc qdisc add dev %s parent %d:%x handle %x: fq_codel limit 300 quantum 1514 target 5ms interval 50ms noecn 2>/dev/null || true) && "
+                         "(tc qdisc add dev %s parent %d:%x handle %x: %s 2>/dev/null || true)",
+                         ifname, major, fast_cid, major, fast_cid,
+                         ifname, major, bulk_cid, major, bulk_cid,
+                         ifname, major, fast_cid, fast_cid,
+                         ifname, major, bulk_cid, bulk_cid, bulk_qdisc);
+            }
+            run_cmd(cmd);
+            continue;
+        }
+
+        const char *qdisc_spec = "fq_codel limit 300 quantum 1514 target 15ms interval 150ms ecn";
 
         if (is_dl) {
             /* Build combined class + filter + qdisc in a single shell invocation to halve fork overhead */
             snprintf(cmd, sizeof(cmd),
-                     "tc class add dev %s parent %d:1 classid %d:%x htb rate %ukbit ceil %ukbit burst %u cburst %u quantum %u prio %d && "
+                     "tc class add dev %s parent %d:1 classid %d:%x htb rate %ukbit ceil %ukbit burst %u cburst %u quantum %u prio 3 && "
                      "tc filter add dev %s protocol ip parent %d:0 prio 2 u32 match ip dst %s/32 flowid %d:%x && "
                      "(tc qdisc add dev %s parent %d:%x handle %x: %s 2>/dev/null || true)",
-                     ifname, major, major, cid, rate_k, ceil_k, dev_burst, dev_burst, dev_q, prio,
+                     ifname, major, major, cid, rate_k, ceil_k, dev_burst, dev_burst, dev_q,
                      ifname, major, devs[i].ip, major, cid,
                      ifname, major, cid, cid, qdisc_spec);
         } else {
@@ -436,10 +485,10 @@ static void apply_dir_htb(rmeter_device_t *devs, int count, const char *ifname,
                      devs[i].ip, cid);
             run_cmd(cmd);
             snprintf(cmd, sizeof(cmd),
-                     "tc class add dev %s parent %d:1 classid %d:%x htb rate %ukbit ceil %ukbit burst %u cburst %u quantum %u prio %d && "
+                     "tc class add dev %s parent %d:1 classid %d:%x htb rate %ukbit ceil %ukbit burst %u cburst %u quantum %u prio 3 && "
                      "tc filter add dev %s protocol ip parent %d:0 prio 2 handle 0x%x fw flowid %d:%x && "
                      "(tc qdisc add dev %s parent %d:%x handle %x: %s 2>/dev/null || true)",
-                     ifname, major, major, cid, rate_k, ceil_k, dev_burst, dev_burst, dev_q, prio,
+                     ifname, major, major, cid, rate_k, ceil_k, dev_burst, dev_burst, dev_q,
                      ifname, major, cid, major, cid,
                      ifname, major, cid, cid, qdisc_spec);
         }
@@ -461,8 +510,10 @@ void fw_apply_tc(rmeter_device_t *devs, int count, const char *lan_if, const cha
     char cmd[256];
     /* Always clear old qdiscs & upload marks first */
     for (int i = 0; i < count; i++) {
-        devs[i].prev_tc_up = 0;
-        devs[i].prev_tc_down = 0;
+        devs[i].prev_tc_up[0] = 0;
+        devs[i].prev_tc_up[1] = 0;
+        devs[i].prev_tc_down[0] = 0;
+        devs[i].prev_tc_down[1] = 0;
         devs[i].tc_delta_up = 0;
         devs[i].tc_delta_down = 0;
         devs[i].has_tc_up = false;

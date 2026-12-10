@@ -608,6 +608,81 @@ static void test_post_htb_tc_speed_and_fq_codel(void) {
     printf("[PASS] test_post_htb_tc_speed_and_fq_codel\n");
 }
 
+static void test_hierarchical_vip_htb_and_udp_length(void) {
+    memset(&g_config, 0, sizeof(g_config));
+    memset(g_devices, 0, sizeof(g_devices));
+    g_device_count = 1;
+    snprintf(g_devices[0].mac, sizeof(g_devices[0].mac), "AA:BB:CC:DD:EE:22");
+    snprintf(g_devices[0].ip, sizeof(g_devices[0].ip), "5.5.5.100");
+    g_devices[0].online = true;
+    g_devices[0].gaming_mode = true;
+    g_devices[0].cap_down_kbps = 5000;
+    g_devices[0].cap_up_kbps = 1500;
+
+    /* 1. VIP DSCP marking must restrict UDP to small gaming/VoIP packets (0:512), not bulk QUIC */
+    s_cmd_cnt = 0;
+    fw_sync_blocks_and_vip(g_devices, g_device_count);
+    bool found_udp_len = false, found_bare_udp = false;
+    for (int i = 0; i < s_cmd_cnt; i++) {
+        if (strstr(s_cmds[i], "RMETER_VIP") && strstr(s_cmds[i], "-p udp -m length --length 0:512")) {
+            found_udp_len = true;
+        } else if (strstr(s_cmds[i], "RMETER_VIP") && strstr(s_cmds[i], "-p udp ")) {
+            found_bare_udp = true;
+        }
+    }
+    assert(found_udp_len == true);
+    assert(found_bare_udp == false);
+
+    /* 2. VIP HTB must use per-device parent 1:10/2:10 with children 100/200 (no global 1:2 bypass) */
+    s_cmd_cnt = 0;
+    fw_apply_tc(g_devices, g_device_count, "br-lan", "pppoe-wan", 29000, 10000);
+    bool has_global_1_2 = false, has_dl_parent = false, has_dl_fast = false, has_dl_bulk = false;
+    bool has_ul_fast_mark = false, has_ul_bulk_mark = false;
+    for (int i = 0; i < s_cmd_cnt; i++) {
+        if (strstr(s_cmds[i], "classid 1:2 ")) has_global_1_2 = true;
+        if (strstr(s_cmds[i], "parent 1:1 classid 1:10 htb") && strstr(s_cmds[i], "ceil 5300kbit")) has_dl_parent = true;
+        if (strstr(s_cmds[i], "parent 1:10 classid 1:100 htb") && strstr(s_cmds[i], "prio 0")) has_dl_fast = true;
+        if (strstr(s_cmds[i], "parent 1:10 classid 1:200 htb") && strstr(s_cmds[i], "prio 3")) has_dl_bulk = true;
+        if (strstr(s_cmds[i], "RMETER_MARK -s 5.5.5.100 -m dscp --dscp 46 -j MARK --set-mark 0x100")) has_ul_fast_mark = true;
+        if (strstr(s_cmds[i], "RMETER_MARK -s 5.5.5.100 -j MARK --set-mark 0x200")) has_ul_bulk_mark = true;
+    }
+    assert(has_global_1_2 == false);
+    assert(has_dl_parent && has_dl_fast && has_dl_bulk);
+    assert(has_ul_fast_mark && has_ul_bulk_mark);
+
+    /* 3. fw_read_counters_stream must sum fast (100) + bulk (200) leaf Sent bytes */
+    const char *stream_data =
+        "Chain RMETER_DL (1 references)\n"
+        " pkts bytes target prot opt in out source destination\n"
+        " 100 2000000 RETURN all -- !br-lan br-lan 0.0.0.0/0 5.5.5.100\n"
+        "Chain RMETER_UL (1 references)\n"
+        " pkts bytes target prot opt in out source destination\n"
+        " 50 500000 RETURN all -- br-lan !br-lan 5.5.5.100 0.0.0.0/0\n"
+        "__RMETER_TC_DL__\n"
+        "class htb 1:10 parent 1:1 prio 1 rate 5300Kbit ceil 5300Kbit\n"
+        " Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0)\n"
+        "class htb 1:100 parent 1:10 leaf 100: prio 0 rate 1590Kbit ceil 5300Kbit\n"
+        " Sent 100000 bytes 200 pkt (dropped 0, overlimits 0 requeues 0)\n"
+        "class htb 1:200 parent 1:10 leaf 200: prio 3 rate 3710Kbit ceil 5300Kbit\n"
+        " Sent 1500000 bytes 1000 pkt (dropped 50, overlimits 100 requeues 0)\n"
+        "__RMETER_TC_UL__\n"
+        "class htb 2:100 parent 2:10 leaf 100: prio 0\n"
+        " Sent 40000 bytes 80 pkt\n"
+        "class htb 2:200 parent 2:10 leaf 200: prio 3\n"
+        " Sent 360000 bytes 300 pkt\n";
+    FILE *fp = tmpfile();
+    fputs(stream_data, fp);
+    rewind(fp);
+    fw_read_counters_stream(g_devices, g_device_count, fp);
+    fclose(fp);
+    assert(g_devices[0].has_tc_down == true);
+    assert(g_devices[0].has_tc_up == true);
+    assert(g_devices[0].tc_delta_down == 1600000ULL);
+    assert(g_devices[0].tc_delta_up == 400000ULL);
+
+    printf("[PASS] test_hierarchical_vip_htb_and_udp_length\n");
+}
+
 int main(void) {
     test_htb_global_and_headroom();
     test_ipt_ip_reuse_and_no_fork_storm();
@@ -618,6 +693,7 @@ int main(void) {
     test_fazakkir_empty_arrays_do_not_bleed();
     test_fazakkir_prayer_speed_and_window_reload();
     test_post_htb_tc_speed_and_fq_codel();
+    test_hierarchical_vip_htb_and_udp_length();
     printf("ALL test_meter_fw PASSED!\n");
     return 0;
 }
