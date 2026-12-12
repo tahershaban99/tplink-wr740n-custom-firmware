@@ -174,6 +174,9 @@ body{
 .ug-chip{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:6px;background:var(--surf);border:1px solid var(--brd);font-size:calc(11.5px * var(--fs-k,1));color:var(--txt)}
 .ug-chip b{color:var(--pri)}
 .ug-chip small{color:var(--muted);font-weight:500}
+.ug-prog{display:inline-flex;align-items:center;gap:8px;flex:1 1 170px;min-width:150px;max-width:340px;padding:3px 10px;border-radius:6px;background:var(--surf);border:1px solid var(--brd)}
+.ug-prog .bar{flex:1;height:7px}
+.ug-prog b{font-size:calc(11.5px * var(--fs-k,1));min-width:42px;text-align:left}
 
 /* OVERVIEW GROUPED CATEGORIES */
 .spd-pair{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-bottom:10px}
@@ -1562,18 +1565,16 @@ function devSpdHtml(d){
 }
 function devQuotaStats(d){
   const dn=d.down_bytes||0, up=d.up_bytes||0, u=dn+up, linked=!!(d.tg_chat_id);
+  let qb=d.quota_bytes||0;
   if(linked){
-    return {
-      usedTxt:fmtBytes(u), showBar:false, w:'0%', cls:'ok',
-      pctTxt:'👤 ضمن باقة المستخدم',
-      splitTxt:`↓${fmtBytes(dn)} • ↑${fmtBytes(up)}`
-    };
+    const uq=((S&&S.tg_user_quotas)||[]).find(x=>x.chat_id===d.tg_chat_id);
+    qb=uq?(uq.total_quota_bytes||0):0;
   }
-  const qb=d.quota_bytes||0, pct=qb>0?Math.min(100,(u*100)/qb):0;
+  const pct=qb>0?Math.min(100,(u*100)/qb):0;
   return {
     usedTxt:fmtBytes(u), showBar:qb>0, w:pct.toFixed(1)+'%',
     cls:pct>=95?'err':pct>=75?'warn':'ok',
-    pctTxt:qb>0?(pct.toFixed(1)+'%'):'♾️ مفتوح',
+    pctTxt:qb>0?(pct.toFixed(1)+'%'):(linked?'♾️ مفتوحة':'♾️ مفتوح'),
     splitTxt:`↓${fmtBytes(dn)} • ↑${fmtBytes(up)}`
   };
 }
@@ -1601,6 +1602,7 @@ function patchDevNode(node,d){
   setT('spd-u',sp.txtU);
   setT('q-used','المستهلك: '+qs.usedTxt);
   setT('q-pct',qs.pctTxt);
+  const qp=q('q-pct');if(qp)qp.style.color=qs.cls==='err'?'var(--err)':qs.cls==='warn'?'var(--warn)':'var(--ok)';
   setT('q-split',qs.splitTxt);
   const qb=q('q-bar');
   if(qb){qb.className='bar '+qs.cls+(qs.showBar?'':' hide');qb.firstChild.style.width=qs.w;}
@@ -1637,7 +1639,14 @@ function ugHeaderHtml(cid){
   if(!cid) return `<div class="ug-bar"><span class="ug-name">👤 ${g.lbl}</span><span class="ug-chip"><small>الأجهزة:</small> <b>${g.cnt}</b></span><span class="ug-chip"><small>📊 الاستهلاك الكلي:</small> <b class="num">${fmtBytes(g.used)}</b></span></div>`;
   const limTxt=g.lim>0?fmtBytes(g.lim):'مفتوحة ♾️';
   const remTxt=g.lim>0?fmtBytes(g.rem):'∞';
-  return `<div class="ug-bar"><span class="ug-name">👤 ${esc(g.lbl)}</span><span class="ug-chip"><small>🆔 المعرف:</small> <code class="code">${esc(cid)}</code></span><span class="ug-chip"><small>📦 الباقة المشتركة:</small> <b class="num">${limTxt}</b></span><span class="ug-chip"><small>📊 المستهلك:</small> <b class="num">${fmtBytes(g.used)}</b></span><span class="ug-chip"><small>💾 المتبقي:</small> <b class="num">${remTxt}</b></span>${g.exhausted?'<span class="badge err">⛔ الباقة منتهية</span>':''}</div>`;
+  let progHtml='';
+  if(g.lim>0){
+    const pct=Math.min(100,(g.used*100)/g.lim);
+    const cls=pct>=95?'err':pct>=75?'warn':'ok';
+    const col=cls==='err'?'var(--err)':cls==='warn'?'var(--warn)':'var(--ok)';
+    progHtml=`<span class="ug-prog" title="نسبة استهلاك الباقة المشتركة"><span class="bar ${cls}"><i style="width:${pct.toFixed(1)}%"></i></span><b class="num" style="color:${col}">${pct.toFixed(1)}%</b></span>`;
+  }
+  return `<div class="ug-bar"><span class="ug-name">👤 ${esc(g.lbl)}</span><span class="ug-chip"><small>🆔 المعرف:</small> <code class="code">${esc(cid)}</code></span><span class="ug-chip"><small>📦 الباقة المشتركة:</small> <b class="num">${limTxt}</b></span><span class="ug-chip"><small>📊 المستهلك:</small> <b class="num">${fmtBytes(g.used)}</b></span><span class="ug-chip"><small>💾 المتبقي:</small> <b class="num">${remTxt}</b></span>${progHtml}${g.exhausted?'<span class="badge err">⛔ الباقة منتهية</span>':''}</div>`;
 }
 function renderListInto(wrap,list,emptyMsg,isTbl,force,grouped){
   const key=list.map(d=>d.mac+'@'+(d.tg_chat_id||'')+(openPin[d.mac]?'+':'')).join('|');
@@ -1673,7 +1682,7 @@ function renderListInto(wrap,list,emptyMsg,isTbl,force,grouped){
         <td class="q-cell">
           <div class="q-top"><span style="color:var(--warn);font-weight:700" data-role="q-used">المستهلك: ${qs.usedTxt}</span>${d.tg_chat_id?'':`<input class="${cls('quota','tinp')}" data-f="quota" type="number" step="0.1" min="0" value="${esc(v.quota)}" style="width:56px;text-align:center" title="الكوتة بالجيجابايت (0 = مفتوح)" oninput="onDevInp('${d.mac}','quota',this)" onkeydown="onDevKey(event,'${d.mac}')"><span style="font-size:10px;color:var(--muted)">GB</span>`}</div>
           <div class="bar ${qs.cls} ${qs.showBar?'':'hide'}" data-role="q-bar" style="height:5px;margin-top:4px"><i style="width:${qs.w}"></i></div>
-          <div class="q-sub"><span data-role="q-pct" style="font-weight:700;color:var(--ok)">${qs.pctTxt}</span><span data-role="q-split">${qs.splitTxt}</span></div>
+          <div class="q-sub"><span data-role="q-pct" style="font-weight:700;color:${qs.cls==='err'?'var(--err)':qs.cls==='warn'?'var(--warn)':'var(--ok)'}">${qs.pctTxt}</span><span data-role="q-split">${qs.splitTxt}</span></div>
         </td>
         <td>
           <div class="cap-pair">
@@ -1713,7 +1722,7 @@ function renderListInto(wrap,list,emptyMsg,isTbl,force,grouped){
         </div>
         <div>
           <div class="bar ${qs.cls} ${qs.showBar?'':'hide'}" data-role="q-bar"><i style="width:${qs.w}"></i></div>
-          <div class="q-sub"><span data-role="q-pct" style="font-weight:700;color:var(--ok)">${qs.pctTxt}</span><span data-role="q-split">${qs.splitTxt}</span></div>
+          <div class="q-sub"><span data-role="q-pct" style="font-weight:700;color:${qs.cls==='err'?'var(--err)':qs.cls==='warn'?'var(--warn)':'var(--ok)'}">${qs.pctTxt}</span><span data-role="q-split">${qs.splitTxt}</span></div>
         </div>
         <div class="cap-pair" style="flex-wrap:wrap">
           <div class="cap-box dn${d.speed_unlocked?' unlocked':''}"><input class="${df.capD!==undefined?'dirty':''}" data-f="capD" type="number" step="0.5" min="0" value="${esc(v.capD)}" oninput="onDevInp('${d.mac}','capD',this)" onkeydown="onDevKey(event,'${d.mac}')"><span style="color:var(--ok)">↓</span></div>
@@ -1841,8 +1850,12 @@ function renderTgUserQuotas(){
     const exhausted=(lim>0&&usedSum>=lim);
     if(exhausted) exhaustedUsers.push((u.label||u.chat_id)+' ('+fmtBytes(usedSum)+' / '+fmtBytes(lim)+')');
     const limTxt=lim>0?fmtBytes(lim):'مفتوحة ♾️';
+    const pct=lim>0?Math.min(100,(usedSum*100)/lim):0;
+    const cls=pct>=95?'err':pct>=75?'warn':'ok';
+    const col=cls==='err'?'var(--err)':cls==='warn'?'var(--warn)':'var(--ok)';
+    const usedCell=lim>0?`<div><b>${fmtBytes(usedSum)}</b> <small class="num" style="color:${col};font-weight:700">(${pct.toFixed(1)}%)</small></div><div class="bar ${cls}" style="height:5px;margin-top:4px;min-width:95px"><i style="width:${pct.toFixed(1)}%"></i></div>`:`<b>${fmtBytes(usedSum)}</b>`;
     const remTxt=(lim>0?fmtBytes(rem):'∞')+' ('+uDevs.length+' جهاز)'+(exhausted?' <span class="badge err" style="font-size:10px">⛔ منتهية</span>':'');
-    return `<tr><td><b>${esc(u.label||'-')}</b></td><td><code>${esc(u.chat_id)}</code></td><td>${limTxt}</td><td><b>${fmtBytes(usedSum)}</b></td><td>${remTxt}</td><td><button class="btn sm" onclick="editTgUserQuota('${esc(u.chat_id)}','${esc(u.label||'')}',${(lim/gbUnit()).toFixed(2)})">✏️</button> <button class="btn sm err" onclick="delTgUserQuota('${esc(u.chat_id)}')">🗑️</button></td></tr>`;
+    return `<tr><td><b>${esc(u.label||'-')}</b></td><td><code>${esc(u.chat_id)}</code></td><td>${limTxt}</td><td>${usedCell}</td><td>${remTxt}</td><td><button class="btn sm" onclick="editTgUserQuota('${esc(u.chat_id)}','${esc(u.label||'')}',${(lim/gbUnit()).toFixed(2)})">✏️</button> <button class="btn sm err" onclick="delTgUserQuota('${esc(u.chat_id)}')">🗑️</button></td></tr>`;
   }).join('');
   if(wb){
     if(exhaustedUsers.length){wb.innerHTML='⛔ <b>مستخدمون انتهت باقتهم المشتركة:</b> '+exhaustedUsers.join(' • ');wb.classList.remove('hide');}
