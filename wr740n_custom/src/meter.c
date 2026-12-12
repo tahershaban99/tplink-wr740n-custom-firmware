@@ -248,8 +248,10 @@ static int ensure_device(const char *mac, const char *ip, const char *hostname) 
     }
     if (is_ipv4_str(ip) && strcmp(g_devices[idx].ip, ip) != 0) {
         for (int i = 0; i < g_device_count; i++) {
-            if (i != idx && !g_devices[i].online && strcmp(g_devices[i].ip, ip) == 0) {
+            if (i != idx && strcmp(g_devices[i].ip, ip) == 0) {
                 g_devices[i].ip[0] = '\0';
+                g_devices[i].online = false;
+                g_devices[i].connected_at = 0;
             }
         }
         snprintf(g_devices[idx].ip, sizeof(g_devices[idx].ip), "%s", ip);
@@ -695,6 +697,7 @@ bool meter_save_all(void) {
 
 static bool read_sys_u64(const char *path, uint64_t *out);
 static uint64_t s_wan_ifindex = 0;
+static uint64_t s_lan_ifindex = 0;
 
 static void read_if_ipv4(const char *ifname, char *ip_out, size_t ip_sz, char *peer_out, size_t peer_sz) {
     if (ip_out && ip_sz) ip_out[0] = '\0';
@@ -799,6 +802,8 @@ void meter_init(void) {
     char p_idx[96];
     snprintf(p_idx, sizeof(p_idx), "/sys/class/net/%s/ifindex", g_wan_if);
     read_sys_u64(p_idx, &s_wan_ifindex);
+    snprintf(p_idx, sizeof(p_idx), "/sys/class/net/%s/ifindex", g_lan_if);
+    read_sys_u64(p_idx, &s_lan_ifindex);
     fw_init();
     fw_ensure_device_rules(g_devices, g_device_count);
     fw_sync_blocks_and_vip(g_devices, g_device_count);
@@ -1055,17 +1060,20 @@ void meter_tick(double dt_sec) {
                     g_devices[i].blocked = true;
                     g_devices[i].auto_blocked = true;
                     g_fw_dirty = true;
+                    g_tc_dirty = true;
                     g_flash_dirty = true;
                 } else if (used < g_devices[i].quota_bytes && g_devices[i].auto_blocked) {
                     g_devices[i].blocked = false;
                     g_devices[i].auto_blocked = false;
                     g_fw_dirty = true;
+                    g_tc_dirty = true;
                     g_flash_dirty = true;
                 }
             } else if (g_devices[i].auto_blocked) {
                 g_devices[i].blocked = false;
                 g_devices[i].auto_blocked = false;
                 g_fw_dirty = true;
+                g_tc_dirty = true;
                 g_flash_dirty = true;
             }
         }
@@ -1097,12 +1105,14 @@ void meter_tick(double dt_sec) {
                     g_devices[i].blocked = true;
                     g_devices[i].auto_blocked = true;
                     g_fw_dirty = true;
+                    g_tc_dirty = true;
                     g_flash_dirty = true;
                 }
             } else if (g_devices[i].auto_blocked) {
                 g_devices[i].blocked = false;
                 g_devices[i].auto_blocked = false;
                 g_fw_dirty = true;
+                g_tc_dirty = true;
                 g_flash_dirty = true;
             }
         }
@@ -1187,7 +1197,29 @@ void meter_tick(double dt_sec) {
                 g_tc_dirty = true;
             }
         }
+        /* Re-detect LAN bridge ifindex */
+        snprintf(p_idx, sizeof(p_idx), "/sys/class/net/%s/ifindex", g_lan_if);
+        uint64_t cur_lan_idx = 0;
+        if (g_lan_if[0] && read_sys_u64(p_idx, &cur_lan_idx) && cur_lan_idx != s_lan_ifindex) {
+            s_lan_ifindex = cur_lan_idx;
+            g_tc_dirty = true;
+        }
         refresh_net_meta();
+    }
+
+    /* Instant self-healing (with 15s cooldown) if kernel TC HTB class disappeared (zero shell forks) */
+    static time_t s_last_tc_heal = 0;
+    if (!g_tc_dirty && (now - s_last_tc_heal >= 15)) {
+        for (int i = 0; i < g_device_count; i++) {
+            if (g_devices[i].blocked || !is_ipv4_str(g_devices[i].ip)) continue;
+            bool need_dl = (!g_devices[i].speed_unlocked && g_devices[i].cap_down_kbps > 0) || g_devices[i].gaming_mode;
+            bool need_ul = (!g_devices[i].speed_unlocked && g_devices[i].cap_up_kbps > 0) || g_devices[i].gaming_mode;
+            if ((need_dl && !g_devices[i].has_tc_down) || (need_ul && !g_devices[i].has_tc_up)) {
+                s_last_tc_heal = now;
+                g_tc_dirty = true;
+                break;
+            }
+        }
     }
 
     bool do_fw = g_fw_dirty;
@@ -1452,6 +1484,7 @@ bool meter_set_device_quota(const char *mac, uint64_t quota_bytes) {
                 g_devices[idx].blocked = false;
                 g_devices[idx].auto_blocked = false;
                 g_fw_dirty = true;
+                g_tc_dirty = true;
             }
         }
     }
@@ -1475,6 +1508,7 @@ bool meter_add_device_quota(const char *mac, int64_t add_bytes) {
                 g_devices[idx].blocked = false;
                 g_devices[idx].auto_blocked = false;
                 g_fw_dirty = true;
+                g_tc_dirty = true;
             }
         }
     }
@@ -1580,11 +1614,13 @@ static void sync_tg_user_enforcement_locked(const char *chat_id) {
                 g_devices[i].blocked = true;
                 g_devices[i].auto_blocked = true;
                 g_fw_dirty = true;
+                g_tc_dirty = true;
             }
         } else if (g_devices[i].auto_blocked) {
             g_devices[i].blocked = false;
             g_devices[i].auto_blocked = false;
             g_fw_dirty = true;
+            g_tc_dirty = true;
         }
     }
 }
@@ -1606,11 +1642,13 @@ bool meter_set_device_telegram(const char *mac, const char *chat_id) {
                 g_devices[idx].blocked = true;
                 g_devices[idx].auto_blocked = true;
                 g_fw_dirty = true;
+                g_tc_dirty = true;
             }
         } else if (g_devices[idx].auto_blocked) {
             g_devices[idx].blocked = false;
             g_devices[idx].auto_blocked = false;
             g_fw_dirty = true;
+            g_tc_dirty = true;
         }
     }
     g_flash_dirty = true;
@@ -1755,6 +1793,7 @@ bool meter_reset_device_usage(const char *mac) {
         g_devices[idx].blocked = false;
         g_devices[idx].auto_blocked = false;
         g_fw_dirty = true;
+        g_tc_dirty = true;
     }
     g_flash_dirty = true;
     pthread_mutex_unlock(&g_lock);
@@ -1794,6 +1833,7 @@ void meter_reset_all_usage(void) {
             g_devices[i].blocked = false;
             g_devices[i].auto_blocked = false;
             g_fw_dirty = true;
+            g_tc_dirty = true;
         }
     }
     for (int q = 0; q < g_tg_quota_count; q++) {

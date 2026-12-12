@@ -692,6 +692,79 @@ static void test_hierarchical_vip_htb_and_udp_length(void) {
     printf("[PASS] test_hierarchical_vip_htb_and_udp_length\n");
 }
 
+static void test_tc_rebuild_on_quota_unblock_and_ip_reassignment(void) {
+    system("rm -rf /tmp/rmeter_test_fw_unblock");
+    setenv("RMETER_FLASH_DIR", "/tmp/rmeter_test_fw_unblock", 1);
+    meter_init();
+    snprintf(g_wan_if, sizeof(g_wan_if), "pppoe-wan");
+    snprintf(g_lan_if, sizeof(g_lan_if), "br-lan");
+    g_config.wan_down_kbps = 29000;
+    g_config.wan_up_kbps = 4700;
+
+    const uint64_t GB = 1073741824ULL;
+    assert(meter_set_tg_user_quota("8341817784", "Mahmoud", 10 * GB));
+
+    g_device_count = 1;
+    memset(g_devices, 0, sizeof(g_devices));
+    snprintf(g_devices[0].mac, sizeof(g_devices[0].mac), "0C:54:15:44:9E:D1");
+    snprintf(g_devices[0].ip, sizeof(g_devices[0].ip), "5.5.5.36");
+    snprintf(g_devices[0].tg_chat_id, sizeof(g_devices[0].tg_chat_id), "8341817784");
+    g_devices[0].cap_down_kbps = 3500;
+    g_devices[0].cap_up_kbps = 1500;
+    g_devices[0].online = true;
+    g_devices[0].last_seen = time(NULL);
+
+    /* 1. Quota exhausted -> auto_blocked, and TC rebuilt while blocked (skipping 5.5.5.36) */
+    g_devices[0].down_bytes = 11 * GB;
+    g_tc_dirty = true;
+    meter_tick(3.0);
+    assert(g_devices[0].blocked && g_devices[0].auto_blocked);
+
+    /* 2. Admin adds +20 GB to user quota -> auto-unblocks device AND MUST set g_tc_dirty */
+    g_tc_dirty = false;
+    s_cmd_cnt = 0;
+    uint64_t new_tot = 0;
+    assert(meter_add_tg_user_quota("8341817784", 20 * GB, &new_tot));
+    assert(!g_devices[0].blocked && !g_devices[0].auto_blocked);
+    assert(g_tc_dirty == true);
+
+    meter_tick(3.0);
+    bool rebuilt_dl_cap = false, rebuilt_ul_cap = false;
+    for (int i = 0; i < s_cmd_cnt; i++) {
+        if (strstr(s_cmds[i], "classid 1:10 htb rate 3710kbit ceil 3710kbit") &&
+            strstr(s_cmds[i], "match ip dst 5.5.5.36/32 flowid 1:10")) {
+            rebuilt_dl_cap = true;
+        }
+        if (strstr(s_cmds[i], "classid 2:10 htb rate 1530kbit ceil 1530kbit")) {
+            rebuilt_ul_cap = true;
+        }
+    }
+    assert(rebuilt_dl_cap && rebuilt_ul_cap);
+
+    /* 3. Unlinked device auto-unblock on meter_add_device_quota must also set g_tc_dirty */
+    assert(meter_set_device_telegram("0C:54:15:44:9E:D1", ""));
+    assert(meter_set_device_quota("0C:54:15:44:9E:D1", 5 * GB));
+    meter_tick(3.0);
+    assert(g_devices[0].blocked && g_devices[0].auto_blocked);
+    g_tc_dirty = false;
+    assert(meter_add_device_quota("0C:54:15:44:9E:D1", 10 * GB));
+    assert(!g_devices[0].blocked);
+    assert(g_tc_dirty == true);
+
+    /* 4. Duplicate IP reassignment while old wired MAC is still within 10s online window */
+    g_devices[0].online = true;
+    g_devices[0].last_seen = time(NULL); /* still online! */
+    g_devices[0].cap_down_kbps = 9000;
+    s_mock_neigh = "5.5.5.36 lladdr aa:bb:cc:dd:ee:99 REACHABLE\n";
+    meter_tick(3.0);
+    s_mock_neigh = NULL;
+    assert(g_device_count == 2);
+    assert(g_devices[0].ip[0] == '\0'); /* stale IP cleared immediately even within 10s window */
+    assert(strcmp(g_devices[1].ip, "5.5.5.36") == 0);
+
+    printf("[PASS] test_tc_rebuild_on_quota_unblock_and_ip_reassignment\n");
+}
+
 int main(void) {
     test_htb_global_and_headroom();
     test_ipt_ip_reuse_and_no_fork_storm();
@@ -703,6 +776,7 @@ int main(void) {
     test_fazakkir_prayer_speed_and_window_reload();
     test_post_htb_tc_speed_and_fq_codel();
     test_hierarchical_vip_htb_and_udp_length();
+    test_tc_rebuild_on_quota_unblock_and_ip_reassignment();
     printf("ALL test_meter_fw PASSED!\n");
     return 0;
 }

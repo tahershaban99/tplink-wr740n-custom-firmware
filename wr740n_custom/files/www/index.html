@@ -177,6 +177,8 @@ body{
 .ug-prog{display:inline-flex;align-items:center;gap:8px;flex:1 1 170px;min-width:150px;max-width:340px;padding:3px 10px;border-radius:6px;background:var(--surf);border:1px solid var(--brd)}
 .ug-prog .bar{flex:1;height:7px}
 .ug-prog b{font-size:calc(11.5px * var(--fs-k,1));min-width:42px;text-align:left}
+.ug-edit{display:inline-flex;align-items:center;gap:5px;padding:2px 6px;border-radius:6px;background:var(--surf);border:1px solid var(--brd)}
+.ug-save-btn.dirty-save{background:var(--warn);color:#fff;border-color:var(--warn)}
 
 /* OVERVIEW GROUPED CATEGORIES */
 .spd-pair{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-bottom:10px}
@@ -1634,19 +1636,77 @@ function userGroupStats(cid){
   const lbl=cid?(u&&u.label?u.label:'مستخدم'):'أجهزة بدون معرف تليجرام';
   return {cid,lbl,lim,used,rem,exhausted,cnt:uDevs.length};
 }
+const ugDirty={};
+function onUgInp(cid,el){
+  ugDirty[cid]=el.value;
+  el.classList.add('dirty');
+  const box=el.closest('[data-ugroup]');
+  if(box){const sb=box.querySelector('.ug-save-btn');if(sb)sb.classList.add('dirty-save');}
+}
+function onUgKey(e,cid){if(e.key==='Enter'){e.preventDefault();saveInlineUgQuota(cid);}}
+async function saveInlineUgQuota(cid){
+  if(!cid)return;
+  const u=((S&&S.tg_user_quotas)||[]).find(x=>x.chat_id===cid);
+  const tu=(typeof tgUsers!=='undefined'&&Array.isArray(tgUsers))?tgUsers.find(x=>x.chat_id===cid):null;
+  const label=(u&&u.label)?u.label:((tu&&tu.name)?tu.name:'');
+  let raw=ugDirty[cid];
+  if(raw===undefined){
+    const inp=document.querySelector(`[data-ugroup="${CSS.escape?CSS.escape(cid):cid}"] [data-ug-inp]`);
+    raw=inp?inp.value:(u&&u.total_quota_bytes?(u.total_quota_bytes/gbUnit()).toFixed(2):'0');
+  }
+  const gb=parseFloat(raw);
+  if(isNaN(gb)||gb<0){toast('أدخل قيمة باقة صحيحة بالجيجابايت');return;}
+  const total_quota_bytes=Math.round(gb*gbUnit());
+  const r=await api('tg_user_quota_save',{chat_id:cid,label,total_quota_bytes});
+  if(!r||!r.ok){toast((r&&(r.msg||r.error))||'فشل حفظ باقة المستخدم');return;}
+  delete ugDirty[cid];
+  toast('تم حفظ باقة المستخدم المشتركة');await poll();
+}
+function ugProgInnerHtml(g){
+  if(g.lim<=0)return '';
+  const pct=Math.min(100,(g.used*100)/g.lim);
+  const cls=pct>=95?'err':pct>=75?'warn':'ok';
+  const col=cls==='err'?'var(--err)':cls==='warn'?'var(--warn)':'var(--ok)';
+  return `<span class="bar ${cls}"><i style="width:${pct.toFixed(1)}%"></i></span><b class="num" style="color:${col}">${pct.toFixed(1)}%</b>`;
+}
 function ugHeaderHtml(cid){
   const g=userGroupStats(cid);
-  if(!cid) return `<div class="ug-bar"><span class="ug-name">👤 ${g.lbl}</span><span class="ug-chip"><small>الأجهزة:</small> <b>${g.cnt}</b></span><span class="ug-chip"><small>📊 الاستهلاك الكلي:</small> <b class="num">${fmtBytes(g.used)}</b></span></div>`;
+  if(!cid) return `<div class="ug-bar"><span class="ug-name">👤 ${g.lbl}</span><span class="ug-chip"><small>الأجهزة:</small> <b data-ug="cnt">${g.cnt}</b></span><span class="ug-chip"><small>📊 الاستهلاك الكلي:</small> <b class="num" data-ug="used">${fmtBytes(g.used)}</b></span></div>`;
   const limTxt=g.lim>0?fmtBytes(g.lim):'مفتوحة ♾️';
   const remTxt=g.lim>0?fmtBytes(g.rem):'∞';
-  let progHtml='';
-  if(g.lim>0){
-    const pct=Math.min(100,(g.used*100)/g.lim);
-    const cls=pct>=95?'err':pct>=75?'warn':'ok';
-    const col=cls==='err'?'var(--err)':cls==='warn'?'var(--warn)':'var(--ok)';
-    progHtml=`<span class="ug-prog" title="نسبة استهلاك الباقة المشتركة"><span class="bar ${cls}"><i style="width:${pct.toFixed(1)}%"></i></span><b class="num" style="color:${col}">${pct.toFixed(1)}%</b></span>`;
+  const defGb=g.lim>0?String(+(g.lim/gbUnit()).toFixed(2)):'0';
+  const isDirty=ugDirty[cid]!==undefined;
+  const inpVal=isDirty?ugDirty[cid]:defGb;
+  return `<div class="ug-bar"><span class="ug-name" data-ug="name">👤 ${esc(g.lbl)}</span><span class="ug-chip"><small>🆔 المعرف:</small> <code class="code">${esc(cid)}</code></span><span class="ug-chip"><small>📦 الباقة المشتركة:</small> <b class="num" data-ug="lim">${limTxt}</b></span><span class="ug-chip"><small>📊 المستهلك:</small> <b class="num" data-ug="used">${fmtBytes(g.used)}</b></span><span class="ug-chip"><small>💾 المتبقي:</small> <b class="num" data-ug="rem">${remTxt}</b></span><span class="ug-prog${g.lim>0?'':' hide'}" data-ug="prog" title="نسبة استهلاك الباقة المشتركة">${ugProgInnerHtml(g)}</span><span class="ug-edit"><input class="tinp${isDirty?' dirty':''}" data-ug-inp="1" type="number" step="0.1" min="0" value="${esc(inpVal)}" style="width:64px;text-align:center" title="تعديل الباقة المشتركة بالجيجابايت (0 = مفتوحة)" oninput="onUgInp('${esc(cid)}',this)" onkeydown="onUgKey(event,'${esc(cid)}')"><small style="color:var(--muted);font-size:10.5px">GB</small><button class="btn sm pri ug-save-btn${isDirty?' dirty-save':''}" type="button" title="حفظ باقة المستخدم" onclick="saveInlineUgQuota('${esc(cid)}')">💾</button></span><span class="badge err${g.exhausted?'':' hide'}" data-ug="exh">⛔ الباقة منتهية</span></div>`;
+}
+function patchUgNode(el,cid){
+  const g=userGroupStats(cid);
+  const q=(r)=>el.querySelector(`[data-ug="${r}"]`);
+  const setT=(r,t)=>{const e=q(r);if(e&&e.textContent!==t)e.textContent=t;};
+  if(!cid){
+    if(!q('cnt')){el.innerHTML=ugHeaderHtml('');return;}
+    setT('cnt',String(g.cnt));setT('used',fmtBytes(g.used));return;
   }
-  return `<div class="ug-bar"><span class="ug-name">👤 ${esc(g.lbl)}</span><span class="ug-chip"><small>🆔 المعرف:</small> <code class="code">${esc(cid)}</code></span><span class="ug-chip"><small>📦 الباقة المشتركة:</small> <b class="num">${limTxt}</b></span><span class="ug-chip"><small>📊 المستهلك:</small> <b class="num">${fmtBytes(g.used)}</b></span><span class="ug-chip"><small>💾 المتبقي:</small> <b class="num">${remTxt}</b></span>${progHtml}${g.exhausted?'<span class="badge err">⛔ الباقة منتهية</span>':''}</div>`;
+  if(!el.querySelector('[data-ug-inp]')){el.innerHTML=ugHeaderHtml(cid);return;}
+  setT('name','👤 '+g.lbl);
+  setT('lim',g.lim>0?fmtBytes(g.lim):'مفتوحة ♾️');
+  setT('used',fmtBytes(g.used));
+  setT('rem',g.lim>0?fmtBytes(g.rem):'∞');
+  const pr=q('prog');
+  if(pr){
+    pr.classList.toggle('hide',!(g.lim>0));
+    const ph=ugProgInnerHtml(g);
+    if(pr.innerHTML!==ph)pr.innerHTML=ph;
+  }
+  const ex=q('exh');if(ex)ex.classList.toggle('hide',!g.exhausted);
+  const inp=el.querySelector('[data-ug-inp]');
+  const isDirty=ugDirty[cid]!==undefined;
+  if(inp&&!isDirty&&document.activeElement!==inp){
+    const defGb=g.lim>0?String(+(g.lim/gbUnit()).toFixed(2)):'0';
+    if(inp.value!==defGb)inp.value=defGb;
+    inp.classList.remove('dirty');
+  }
+  const sb=el.querySelector('.ug-save-btn');if(sb)sb.classList.toggle('dirty-save',isDirty);
 }
 function renderListInto(wrap,list,emptyMsg,isTbl,force,grouped){
   const key=list.map(d=>d.mac+'@'+(d.tg_chat_id||'')+(openPin[d.mac]?'+':'')).join('|');
@@ -1655,7 +1715,7 @@ function renderListInto(wrap,list,emptyMsg,isTbl,force,grouped){
   const editing=!!(actEl&&actEl.tagName==='INPUT'&&wrap.contains(actEl));
   if(!force&&(wrap.dataset.key===key||(editing&&wrap.dataset.setKey===setKey))){
     list.forEach(d=>wrap.querySelectorAll(`[data-mac="${d.mac}"]`).forEach(n=>patchDevNode(n,d)));
-    if(grouped) wrap.querySelectorAll('[data-ugroup]').forEach(el=>{const h=ugHeaderHtml(el.dataset.ugroup||'');if(el.innerHTML!==h)el.innerHTML=h;});
+    if(grouped) wrap.querySelectorAll('[data-ugroup]').forEach(el=>patchUgNode(el,el.dataset.ugroup||''));
     return;
   }
   wrap.dataset.key=key;wrap.dataset.setKey=setKey;
