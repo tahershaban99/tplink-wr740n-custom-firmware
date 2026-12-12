@@ -253,7 +253,9 @@ static void test_tg_user_quotas_and_unassigned_policy(void) {
     meter_init();
 
     const uint64_t GB = 1073741824ULL;
+    snprintf(g_config.tg_thresholds, sizeof(g_config.tg_thresholds), "50,75,90,95,100");
     assert(meter_set_tg_user_quota("111222", "Ahmed", 100 * GB));
+    g_tg_quotas[0].alert_flags = 0x03; /* 50% and 75% sent */
     g_config.unassigned_policy_enabled = true;
     g_config.unassigned_quota_bytes = 5 * GB;
     g_config.unassigned_down_kbps = 2000;
@@ -265,49 +267,63 @@ static void test_tg_user_quotas_and_unassigned_policy(void) {
     assert(strcmp(g_tg_quotas[0].chat_id, "111222") == 0);
     assert(strcmp(g_tg_quotas[0].label, "Ahmed") == 0);
     assert(g_tg_quotas[0].total_quota_bytes == 100 * GB);
+    assert(g_tg_quotas[0].alert_flags == 0x03);
     assert(g_config.unassigned_policy_enabled == true);
     assert(g_config.unassigned_quota_bytes == 5 * GB);
     assert(g_config.unassigned_down_kbps == 2000);
     assert(g_config.unassigned_up_kbps == 1000);
 
-    /* Two devices for Ahmed + one unassigned device */
-    g_device_count = 3;
+    /* Three devices for Ahmed (2 normal, 1 manually blocked) + one unassigned device */
+    g_device_count = 4;
     memset(g_devices, 0, sizeof(g_devices));
     snprintf(g_devices[0].mac, 18, "AA:BB:CC:00:00:01");
     snprintf(g_devices[0].tg_chat_id, 32, "111222");
-    g_devices[0].quota_bytes = 50 * GB;
-    g_devices[0].down_bytes = 50 * GB;
-    g_devices[0].blocked = true;
-    g_devices[0].auto_blocked = true;
+    g_devices[0].quota_bytes = 10 * GB; /* legacy per-device quota must be ignored for linked devices! */
+    g_devices[0].down_bytes = 60 * GB;
 
     snprintf(g_devices[1].mac, 18, "AA:BB:CC:00:00:02");
     snprintf(g_devices[1].tg_chat_id, 32, "111222");
-    g_devices[1].quota_bytes = 50 * GB;
-    g_devices[1].down_bytes = 10 * GB;
+    g_devices[1].down_bytes = 30 * GB;
 
-    snprintf(g_devices[2].mac, 18, "AA:BB:CC:00:00:03");
+    snprintf(g_devices[2].mac, 18, "AA:BB:CC:00:00:04");
+    snprintf(g_devices[2].tg_chat_id, 32, "111222");
+    g_devices[2].blocked = true;
+    g_devices[2].auto_blocked = false; /* manually blocked by admin */
 
-    char err[160] = {0};
-    /* Cannot exceed 100 GB total */
-    assert(!meter_user_redistribute_quota("111222", "AA:BB:CC:00:00:01", 60 * GB, err, sizeof(err)));
-    /* Cannot go below current usage (10 GB) on device 2 */
-    assert(!meter_user_redistribute_quota("111222", "AA:BB:CC:00:00:02", 5 * GB, err, sizeof(err)));
-    /* Reduce device 2 to 30 GB, then increase device 1 to 70 GB -> auto-unblocks device 1 */
-    assert(meter_user_redistribute_quota("111222", "AA:BB:CC:00:00:02", 30 * GB, err, sizeof(err)));
-    assert(meter_user_redistribute_quota("111222", "AA:BB:CC:00:00:01", 70 * GB, err, sizeof(err)));
+    snprintf(g_devices[3].mac, 18, "AA:BB:CC:00:00:03"); /* unassigned */
+
+    /* 60 + 30 = 90 GB < 100 GB -> linked devices 0 & 1 stay unblocked despite device 0 > legacy 10GB */
+    meter_tick(1.0);
+    assert(!g_devices[0].blocked && !g_devices[1].blocked);
+    assert(g_devices[2].blocked && !g_devices[2].auto_blocked);
+
+    /* Device 1 consumes another 12 GB -> total 102 GB >= 100 GB -> auto-blocks all non-blocked devices of Ahmed */
+    g_devices[1].down_bytes = 42 * GB;
+    meter_tick(1.0);
+    assert(g_devices[0].blocked && g_devices[0].auto_blocked);
+    assert(g_devices[1].blocked && g_devices[1].auto_blocked);
+    assert(g_devices[2].blocked && !g_devices[2].auto_blocked); /* manual block preserved */
+
+    /* Admin approves +50 GB extra -> new total 150 GB (102/150 = 68%):
+     * auto_blocked devices unblock immediately, manual block stays, 50% bit stays, >=75% bits clear */
+    g_tg_quotas[0].alert_flags = 0x1F;
+    uint64_t new_tot = 0;
+    assert(meter_add_tg_user_quota("111222", 50 * GB, &new_tot));
+    assert(new_tot == 150 * GB);
     assert(!g_devices[0].blocked && !g_devices[0].auto_blocked);
+    assert(!g_devices[1].blocked && !g_devices[1].auto_blocked);
+    assert(g_devices[2].blocked && !g_devices[2].auto_blocked);
+    assert(g_tg_quotas[0].alert_flags == 0x01); /* 50% kept, 75/90/95/100 cleared */
 
-    /* Admin overage check */
-    uint64_t sum = 0, lim = 0;
-    assert(!meter_check_tg_user_overage("111222", &sum, &lim));
-    meter_set_device_quota("AA:BB:CC:00:00:01", 80 * GB);
-    assert(meter_check_tg_user_overage("111222", &sum, &lim));
-    assert(sum == 110 * GB && lim == 100 * GB);
-
-    /* Apply unassigned policy to existing unassigned device */
+    /* Apply unassigned policy to existing unassigned device & verify per-device enforcement still works */
     assert(meter_apply_unassigned_policy_to_existing() == 1);
-    assert(g_devices[2].quota_bytes == 5 * GB);
-    assert(g_devices[2].cap_down_kbps == 2000 && g_devices[2].cap_up_kbps == 1000);
+    assert(g_devices[3].quota_bytes == 5 * GB);
+    assert(g_devices[3].cap_down_kbps == 2000 && g_devices[3].cap_up_kbps == 1000);
+    g_devices[3].down_bytes = 6 * GB;
+    meter_tick(1.0);
+    assert(g_devices[3].blocked && g_devices[3].auto_blocked);
+    assert(meter_add_device_quota("AA:BB:CC:00:00:03", 5 * GB));
+    assert(!g_devices[3].blocked && !g_devices[3].auto_blocked);
 
     assert(meter_delete_tg_user_quota("111222"));
     assert(g_tg_quota_count == 0);

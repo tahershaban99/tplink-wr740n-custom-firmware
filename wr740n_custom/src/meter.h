@@ -47,11 +47,10 @@ bool meter_set_device_name(const char *mac, const char *name);
 bool meter_set_device_binding(const char *mac, const char *bound_ip);
 bool meter_set_device_telegram(const char *mac, const char *chat_id);
 bool meter_set_tg_user_quota(const char *chat_id, const char *label, uint64_t total_bytes);
+bool meter_add_tg_user_quota(const char *chat_id, uint64_t add_bytes, uint64_t *new_total_out);
 bool meter_delete_tg_user_quota(const char *chat_id);
 int  meter_find_tg_user_quota(const char *chat_id);
-bool meter_check_tg_user_overage(const char *chat_id, uint64_t *sum_out, uint64_t *limit_out);
-bool meter_user_redistribute_quota(const char *chat_id, const char *mac, uint64_t new_quota_bytes,
-                                   char *err_buf, size_t err_sz);
+uint64_t meter_get_tg_user_used_bytes_locked(const char *chat_id);
 bool meter_user_set_device_vip(const char *chat_id, const char *mac, uint32_t minutes);
 int  meter_apply_unassigned_policy_to_existing(void);
 bool meter_reset_device_usage(const char *mac);

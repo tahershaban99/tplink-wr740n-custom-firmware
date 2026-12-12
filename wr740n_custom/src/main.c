@@ -274,6 +274,7 @@ static void process_ctrl_json(const char *req, char *resp, size_t resp_sz) {
         if (json_get_str(req, "thresholds", thr, sizeof(thr)) && thr[0]) {
             snprintf(g_config.tg_thresholds, sizeof(g_config.tg_thresholds), "%s", thr);
             g_config.main_alert_flags = 0;
+            for (int q = 0; q < g_tg_quota_count; q++) g_tg_quotas[q].alert_flags = 0;
         }
         pthread_mutex_unlock(&g_lock);
         bool saved = meter_save_all();

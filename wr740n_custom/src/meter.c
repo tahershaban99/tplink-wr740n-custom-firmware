@@ -471,11 +471,14 @@ void meter_load_all(void) {
             char *sep2 = strchr(sep1 + 1, '|');
             if (!sep2) continue;
             *sep2 = '\0';
+            char *sep3 = strchr(sep2 + 1, '|');
+            if (sep3) *sep3 = '\0';
             rmeter_tg_user_quota_t q;
             memset(&q, 0, sizeof(q));
             snprintf(q.chat_id, sizeof(q.chat_id), "%s", line);
             snprintf(q.label, sizeof(q.label), "%s", sep1 + 1);
             q.total_quota_bytes = strtoull(sep2 + 1, NULL, 10);
+            if (sep3) q.alert_flags = (uint16_t)strtoul(sep3 + 1, NULL, 10);
             if (q.chat_id[0]) g_tg_quotas[g_tg_quota_count++] = q;
         }
         fclose(fp);
@@ -631,10 +634,11 @@ bool meter_save_all(void) {
             fp = fopen(tmp_quotas, "w");
             if (fp) {
                 for (int i = 0; i < snap_qcnt; i++) {
-                    fprintf(fp, "%s|%s|%llu\n",
+                    fprintf(fp, "%s|%s|%llu|%u\n",
                             snap_quotas[i].chat_id,
                             snap_quotas[i].label,
-                            (unsigned long long)snap_quotas[i].total_quota_bytes);
+                            (unsigned long long)snap_quotas[i].total_quota_bytes,
+                            (unsigned)snap_quotas[i].alert_flags);
                 }
                 if (!commit_tmp_file(fp, tmp_quotas, p_quotas)) write_err = true;
             } else {
@@ -1043,15 +1047,59 @@ void meter_tick(double dt_sec) {
             g_devices[i].cur_down_bps = 0;
         }
 
-        /* Enforce per-device quota auto-block */
-        if (g_devices[i].quota_bytes > 0) {
-            uint64_t used = meter_scaled_bytes(g_devices[i].up_bytes + g_devices[i].down_bytes);
-            if (used >= g_devices[i].quota_bytes && !g_devices[i].blocked) {
-                g_devices[i].blocked = true;
-                g_devices[i].auto_blocked = true;
+        /* Enforce per-device quota auto-block ONLY for unlinked devices */
+        if (g_devices[i].tg_chat_id[0] == '\0') {
+            if (g_devices[i].quota_bytes > 0) {
+                uint64_t used = meter_scaled_bytes(g_devices[i].up_bytes + g_devices[i].down_bytes);
+                if (used >= g_devices[i].quota_bytes && !g_devices[i].blocked) {
+                    g_devices[i].blocked = true;
+                    g_devices[i].auto_blocked = true;
+                    g_fw_dirty = true;
+                    g_flash_dirty = true;
+                } else if (used < g_devices[i].quota_bytes && g_devices[i].auto_blocked) {
+                    g_devices[i].blocked = false;
+                    g_devices[i].auto_blocked = false;
+                    g_fw_dirty = true;
+                    g_flash_dirty = true;
+                }
+            } else if (g_devices[i].auto_blocked) {
+                g_devices[i].blocked = false;
+                g_devices[i].auto_blocked = false;
                 g_fw_dirty = true;
                 g_flash_dirty = true;
-            } else if (used < g_devices[i].quota_bytes && g_devices[i].auto_blocked) {
+            }
+        }
+    }
+
+    /* Enforce shared per-user quota auto-block across all linked devices */
+    {
+        uint64_t user_used[RMETER_MAX_TG_QUOTAS];
+        int dev_qidx[RMETER_MAX_DEVICES];
+        memset(user_used, 0, sizeof(user_used));
+        for (int i = 0; i < g_device_count; i++) {
+            if (g_devices[i].tg_chat_id[0] != '\0') {
+                int qi = meter_find_tg_user_quota(g_devices[i].tg_chat_id);
+                dev_qidx[i] = qi;
+                if (qi >= 0) {
+                    user_used[qi] += meter_scaled_bytes(g_devices[i].up_bytes + g_devices[i].down_bytes);
+                }
+            } else {
+                dev_qidx[i] = -1;
+            }
+        }
+        for (int i = 0; i < g_device_count; i++) {
+            if (g_devices[i].tg_chat_id[0] == '\0') continue;
+            int qi = dev_qidx[i];
+            uint64_t lim = (qi >= 0) ? g_tg_quotas[qi].total_quota_bytes : 0;
+            uint64_t u_used = (qi >= 0) ? user_used[qi] : 0;
+            if (lim > 0 && u_used >= lim) {
+                if (!g_devices[i].blocked) {
+                    g_devices[i].blocked = true;
+                    g_devices[i].auto_blocked = true;
+                    g_fw_dirty = true;
+                    g_flash_dirty = true;
+                }
+            } else if (g_devices[i].auto_blocked) {
                 g_devices[i].blocked = false;
                 g_devices[i].auto_blocked = false;
                 g_fw_dirty = true;
@@ -1398,11 +1446,13 @@ bool meter_set_device_quota(const char *mac, uint64_t quota_bytes) {
     if (idx < 0) { pthread_mutex_unlock(&g_lock); return false; }
     g_devices[idx].quota_bytes = quota_bytes;
     g_devices[idx].alert_flags = 0;
-    if (quota_bytes == 0 || meter_scaled_bytes(g_devices[idx].up_bytes + g_devices[idx].down_bytes) < quota_bytes) {
-        if (g_devices[idx].auto_blocked) {
-            g_devices[idx].blocked = false;
-            g_devices[idx].auto_blocked = false;
-            g_fw_dirty = true;
+    if (g_devices[idx].tg_chat_id[0] == '\0') {
+        if (quota_bytes == 0 || meter_scaled_bytes(g_devices[idx].up_bytes + g_devices[idx].down_bytes) < quota_bytes) {
+            if (g_devices[idx].auto_blocked) {
+                g_devices[idx].blocked = false;
+                g_devices[idx].auto_blocked = false;
+                g_fw_dirty = true;
+            }
         }
     }
     g_flash_dirty = true;
@@ -1418,12 +1468,14 @@ bool meter_add_device_quota(const char *mac, int64_t add_bytes) {
     if (q < 0) q = 0;
     g_devices[idx].quota_bytes = (uint64_t)q;
     g_devices[idx].alert_flags = 0;
-    uint64_t used = meter_scaled_bytes(g_devices[idx].up_bytes + g_devices[idx].down_bytes);
-    if (g_devices[idx].quota_bytes == 0 || used < g_devices[idx].quota_bytes) {
-        if (g_devices[idx].auto_blocked || add_bytes > 0) {
-            g_devices[idx].blocked = false;
-            g_devices[idx].auto_blocked = false;
-            g_fw_dirty = true;
+    if (g_devices[idx].tg_chat_id[0] == '\0') {
+        uint64_t used = meter_scaled_bytes(g_devices[idx].up_bytes + g_devices[idx].down_bytes);
+        if (g_devices[idx].quota_bytes == 0 || used < g_devices[idx].quota_bytes) {
+            if (g_devices[idx].auto_blocked || add_bytes > 0) {
+                g_devices[idx].blocked = false;
+                g_devices[idx].auto_blocked = false;
+                g_fw_dirty = true;
+            }
         }
     }
     g_flash_dirty = true;
@@ -1478,11 +1530,89 @@ bool meter_set_device_binding(const char *mac, const char *bound_ip) {
     return true;
 }
 
+static void sync_alert_flags_for_quota(uint16_t *flags, uint64_t used, uint64_t limit) {
+    if (!flags) return;
+    if (limit == 0) {
+        *flags = 0;
+        return;
+    }
+    uint32_t pct = (uint32_t)((used * 100ULL) / limit);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%s", g_config.tg_thresholds);
+    char *save = NULL;
+    char *tok = strtok_r(buf, ",; ", &save);
+    int t = 0;
+    while (tok && t < RMETER_MAX_THRESHOLDS) {
+        int v = atoi(tok);
+        if (v > 0 && v <= 100) {
+            if (pct < (uint32_t)v) {
+                *flags &= (uint16_t)~(1U << t);
+            }
+            t++;
+        }
+        tok = strtok_r(NULL, ",; ", &save);
+    }
+}
+
+uint64_t meter_get_tg_user_used_bytes_locked(const char *chat_id) {
+    if (!chat_id || !chat_id[0]) return 0;
+    uint64_t sum = 0;
+    for (int i = 0; i < g_device_count; i++) {
+        if (strcmp(g_devices[i].tg_chat_id, chat_id) == 0) {
+            sum += meter_scaled_bytes(g_devices[i].up_bytes + g_devices[i].down_bytes);
+        }
+    }
+    return sum;
+}
+
+static void sync_tg_user_enforcement_locked(const char *chat_id) {
+    if (!chat_id || !chat_id[0]) return;
+    int qi = meter_find_tg_user_quota(chat_id);
+    uint64_t lim = (qi >= 0) ? g_tg_quotas[qi].total_quota_bytes : 0;
+    uint64_t used = meter_get_tg_user_used_bytes_locked(chat_id);
+    if (qi >= 0) {
+        sync_alert_flags_for_quota(&g_tg_quotas[qi].alert_flags, used, lim);
+    }
+    for (int i = 0; i < g_device_count; i++) {
+        if (strcmp(g_devices[i].tg_chat_id, chat_id) != 0) continue;
+        if (lim > 0 && used >= lim) {
+            if (!g_devices[i].blocked) {
+                g_devices[i].blocked = true;
+                g_devices[i].auto_blocked = true;
+                g_fw_dirty = true;
+            }
+        } else if (g_devices[i].auto_blocked) {
+            g_devices[i].blocked = false;
+            g_devices[i].auto_blocked = false;
+            g_fw_dirty = true;
+        }
+    }
+}
+
 bool meter_set_device_telegram(const char *mac, const char *chat_id) {
     pthread_mutex_lock(&g_lock);
     int idx = meter_find_by_mac_or_ip(mac);
     if (idx < 0) { pthread_mutex_unlock(&g_lock); return false; }
+    char old_cid[RMETER_MAX_CHAT_ID];
+    snprintf(old_cid, sizeof(old_cid), "%s", g_devices[idx].tg_chat_id);
     snprintf(g_devices[idx].tg_chat_id, sizeof(g_devices[idx].tg_chat_id), "%s", chat_id ? chat_id : "");
+    if (old_cid[0]) sync_tg_user_enforcement_locked(old_cid);
+    if (g_devices[idx].tg_chat_id[0]) {
+        sync_tg_user_enforcement_locked(g_devices[idx].tg_chat_id);
+    } else {
+        uint64_t du = meter_scaled_bytes(g_devices[idx].up_bytes + g_devices[idx].down_bytes);
+        if (g_devices[idx].quota_bytes > 0 && du >= g_devices[idx].quota_bytes) {
+            if (!g_devices[idx].blocked) {
+                g_devices[idx].blocked = true;
+                g_devices[idx].auto_blocked = true;
+                g_fw_dirty = true;
+            }
+        } else if (g_devices[idx].auto_blocked) {
+            g_devices[idx].blocked = false;
+            g_devices[idx].auto_blocked = false;
+            g_fw_dirty = true;
+        }
+    }
     g_flash_dirty = true;
     pthread_mutex_unlock(&g_lock);
     return true;
@@ -1515,6 +1645,34 @@ bool meter_set_tg_user_quota(const char *chat_id, const char *label, uint64_t to
         sanitize_device_name(g_tg_quotas[idx].label);
     }
     g_tg_quotas[idx].total_quota_bytes = total_bytes;
+    sync_tg_user_enforcement_locked(g_tg_quotas[idx].chat_id);
+    g_flash_dirty = true;
+    pthread_mutex_unlock(&g_lock);
+    return true;
+}
+
+bool meter_add_tg_user_quota(const char *chat_id, uint64_t add_bytes, uint64_t *new_total_out) {
+    if (new_total_out) *new_total_out = 0;
+    if (!chat_id || !chat_id[0] || add_bytes == 0) return false;
+    pthread_mutex_lock(&g_lock);
+    int idx = meter_find_tg_user_quota(chat_id);
+    if (idx < 0) {
+        if (g_tg_quota_count >= RMETER_MAX_TG_QUOTAS) {
+            pthread_mutex_unlock(&g_lock);
+            return false;
+        }
+        idx = g_tg_quota_count++;
+        memset(&g_tg_quotas[idx], 0, sizeof(g_tg_quotas[idx]));
+        snprintf(g_tg_quotas[idx].chat_id, sizeof(g_tg_quotas[idx].chat_id), "%s", chat_id);
+        sanitize_device_name(g_tg_quotas[idx].chat_id);
+    }
+    if (UINT64_MAX - g_tg_quotas[idx].total_quota_bytes < add_bytes) {
+        g_tg_quotas[idx].total_quota_bytes = UINT64_MAX;
+    } else {
+        g_tg_quotas[idx].total_quota_bytes += add_bytes;
+    }
+    if (new_total_out) *new_total_out = g_tg_quotas[idx].total_quota_bytes;
+    sync_tg_user_enforcement_locked(g_tg_quotas[idx].chat_id);
     g_flash_dirty = true;
     pthread_mutex_unlock(&g_lock);
     return true;
@@ -1528,84 +1686,13 @@ bool meter_delete_tg_user_quota(const char *chat_id) {
         pthread_mutex_unlock(&g_lock);
         return false;
     }
+    char cid_copy[RMETER_MAX_CHAT_ID];
+    snprintf(cid_copy, sizeof(cid_copy), "%s", g_tg_quotas[idx].chat_id);
     for (int i = idx; i + 1 < g_tg_quota_count; i++) {
         g_tg_quotas[i] = g_tg_quotas[i + 1];
     }
     g_tg_quota_count--;
-    g_flash_dirty = true;
-    pthread_mutex_unlock(&g_lock);
-    return true;
-}
-
-bool meter_check_tg_user_overage(const char *chat_id, uint64_t *sum_out, uint64_t *limit_out) {
-    if (sum_out) *sum_out = 0;
-    if (limit_out) *limit_out = 0;
-    if (!chat_id || !chat_id[0]) return false;
-    pthread_mutex_lock(&g_lock);
-    int qidx = meter_find_tg_user_quota(chat_id);
-    uint64_t limit = (qidx >= 0) ? g_tg_quotas[qidx].total_quota_bytes : 0;
-    uint64_t sum = 0;
-    for (int i = 0; i < g_device_count; i++) {
-        if (strcmp(g_devices[i].tg_chat_id, chat_id) == 0) {
-            sum += g_devices[i].quota_bytes;
-        }
-    }
-    pthread_mutex_unlock(&g_lock);
-    if (sum_out) *sum_out = sum;
-    if (limit_out) *limit_out = limit;
-    return (limit > 0 && sum > limit);
-}
-
-bool meter_user_redistribute_quota(const char *chat_id, const char *mac, uint64_t new_quota_bytes,
-                                   char *err_buf, size_t err_sz) {
-    if (err_buf && err_sz) err_buf[0] = '\0';
-    if (!chat_id || !chat_id[0] || !mac || !mac[0]) {
-        if (err_buf && err_sz) snprintf(err_buf, err_sz, "بيانات غير صالحة");
-        return false;
-    }
-    pthread_mutex_lock(&g_lock);
-    int qidx = meter_find_tg_user_quota(chat_id);
-    if (qidx < 0 || g_tg_quotas[qidx].total_quota_bytes == 0) {
-        pthread_mutex_unlock(&g_lock);
-        if (err_buf && err_sz) snprintf(err_buf, err_sz, "لم يتم تحديد باقة كلية لحسابك بعد");
-        return false;
-    }
-    uint64_t user_limit = g_tg_quotas[qidx].total_quota_bytes;
-    int idx = meter_find_by_mac_or_ip(mac);
-    if (idx < 0 || strcmp(g_devices[idx].tg_chat_id, chat_id) != 0) {
-        pthread_mutex_unlock(&g_lock);
-        if (err_buf && err_sz) snprintf(err_buf, err_sz, "الجهاز غير مرتبط بمعرفك");
-        return false;
-    }
-    uint64_t used = meter_scaled_bytes(g_devices[idx].up_bytes + g_devices[idx].down_bytes);
-    if (new_quota_bytes < used) {
-        char ustr[32];
-        meter_fmt_bytes_short(used, ustr, sizeof(ustr));
-        pthread_mutex_unlock(&g_lock);
-        if (err_buf && err_sz) snprintf(err_buf, err_sz, "لا يمكن تقليل باقة الجهاز عن استهلاكه الحالي (%s)", ustr);
-        return false;
-    }
-    uint64_t other_sum = 0;
-    for (int i = 0; i < g_device_count; i++) {
-        if (i != idx && strcmp(g_devices[i].tg_chat_id, chat_id) == 0) {
-            other_sum += g_devices[i].quota_bytes;
-        }
-    }
-    if (other_sum + new_quota_bytes > user_limit) {
-        uint64_t max_allowed = (user_limit > other_sum) ? (user_limit - other_sum) : 0;
-        char mstr[32];
-        meter_fmt_bytes_short(max_allowed, mstr, sizeof(mstr));
-        pthread_mutex_unlock(&g_lock);
-        if (err_buf && err_sz) snprintf(err_buf, err_sz, "المبلغ يتجاوز باقتك الكلية! أقصى حد متاح لهذا الجهاز: %s", mstr);
-        return false;
-    }
-    g_devices[idx].quota_bytes = new_quota_bytes;
-    g_devices[idx].alert_flags = 0;
-    if (new_quota_bytes > used && g_devices[idx].auto_blocked) {
-        g_devices[idx].blocked = false;
-        g_devices[idx].auto_blocked = false;
-        g_fw_dirty = true;
-    }
+    sync_tg_user_enforcement_locked(cid_copy);
     g_flash_dirty = true;
     pthread_mutex_unlock(&g_lock);
     return true;
@@ -1662,7 +1749,9 @@ bool meter_reset_device_usage(const char *mac) {
     s_up_rem[idx] = 0;
     s_dn_rem[idx] = 0;
     g_devices[idx].alert_flags = 0;
-    if (g_devices[idx].auto_blocked) {
+    if (g_devices[idx].tg_chat_id[0]) {
+        sync_tg_user_enforcement_locked(g_devices[idx].tg_chat_id);
+    } else if (g_devices[idx].auto_blocked) {
         g_devices[idx].blocked = false;
         g_devices[idx].auto_blocked = false;
         g_fw_dirty = true;
@@ -1676,6 +1765,8 @@ bool meter_delete_device(const char *mac) {
     pthread_mutex_lock(&g_lock);
     int idx = meter_find_by_mac_or_ip(mac);
     if (idx < 0) { pthread_mutex_unlock(&g_lock); return false; }
+    char old_cid[RMETER_MAX_CHAT_ID];
+    snprintf(old_cid, sizeof(old_cid), "%s", g_devices[idx].tg_chat_id);
     g_config.archived_used_bytes += g_devices[idx].up_bytes + g_devices[idx].down_bytes;
     for (int i = idx; i + 1 < g_device_count; i++) {
         g_devices[i] = g_devices[i + 1];
@@ -1685,6 +1776,7 @@ bool meter_delete_device(const char *mac) {
     g_device_count--;
     s_up_rem[g_device_count] = 0;
     s_dn_rem[g_device_count] = 0;
+    if (old_cid[0]) sync_tg_user_enforcement_locked(old_cid);
     g_fw_dirty = true;
     g_tc_dirty = true;
     g_flash_dirty = true;
@@ -1703,6 +1795,9 @@ void meter_reset_all_usage(void) {
             g_devices[i].auto_blocked = false;
             g_fw_dirty = true;
         }
+    }
+    for (int q = 0; q < g_tg_quota_count; q++) {
+        g_tg_quotas[q].alert_flags = 0;
     }
     memset(s_up_rem, 0, sizeof(s_up_rem));
     memset(s_dn_rem, 0, sizeof(s_dn_rem));

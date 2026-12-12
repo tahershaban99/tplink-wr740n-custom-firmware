@@ -109,6 +109,7 @@ typedef struct {
     char chat_id[RMETER_MAX_CHAT_ID];
     char label[48];
     uint64_t total_quota_bytes; /* 0 = unlimited */
+    uint16_t alert_flags;       /* bitmask of sent threshold alerts */
 } rmeter_tg_user_quota_t;
 
 #endif /* RMETER_H */

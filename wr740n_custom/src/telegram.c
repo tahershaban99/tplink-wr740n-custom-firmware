@@ -55,7 +55,7 @@ static const char *TG_ADMIN_KEYBOARD =
 
 static const char *TG_USER_KEYBOARD =
     "{\"keyboard\":["
-    "[{\"text\":\"📊 استهلاكي\"},{\"text\":\"⚖️ توزيع الباقة\"}],"
+    "[{\"text\":\"📊 استهلاكي\"},{\"text\":\"➕ طلب جيجات إضافية\"}],"
     "[{\"text\":\"🎮 تفعيل VIP\"},{\"text\":\"⚡ سرعتي\"}],"
     "[{\"text\":\"🕌 الصلاة القادمة\"},{\"text\":\"📋 مساعدة\"}]"
     "],\"resize_keyboard\":true}";
@@ -81,12 +81,13 @@ typedef enum {
     PEND_MAIN_QUOTA,
     PEND_WAN_SPD,
     PEND_REBOOT_TIME,
-    PEND_USER_DEV_QUOTA,
+    PEND_USER_REQ_GB,
     PEND_USER_VIP_MIN,
     PEND_UNASSIGNED_CFG,
     PEND_ADMIN_TGU_ADD,
     PEND_ADMIN_TGU_NAME,
     PEND_ADMIN_TGU_QUOTA,
+    PEND_ADMIN_QREQ_EDIT,
     PEND_SCALE_PCT,
     PEND_ISP_SYNC
 } pend_kind_t;
@@ -99,7 +100,20 @@ typedef struct {
 } tg_pending_t;
 
 static pthread_mutex_t s_pend_lock = PTHREAD_MUTEX_INITIALIZER;
-static tg_pending_t s_pend[4];
+static tg_pending_t s_pend[8];
+
+typedef struct {
+    uint32_t id;
+    char user_chat_id[32];
+    char user_label[48];
+    uint64_t req_bytes;
+    time_t created_at;
+    bool active;
+} tg_quota_req_t;
+
+static pthread_mutex_t s_qreq_lock = PTHREAD_MUTEX_INITIALIZER;
+static tg_quota_req_t s_qreqs[12];
+static uint32_t s_qreq_seq = 1;
 
 typedef struct {
     char ssid[64];
@@ -1577,10 +1591,78 @@ void telegram_check_alerts(void) {
         }
     }
 
-    /* 2. Per-Device Quota alerts (uses customizable per-threshold template if set) */
+    /* 2a. Per-User Shared Quota alerts (for Telegram-linked users) */
+    for (int q = 0; q < g_tg_quota_count; q++) {
+        rmeter_tg_user_quota_t uq = g_tg_quotas[q];
+        if (uq.total_quota_bytes == 0 || !uq.chat_id[0]) continue;
+        uint64_t used = 0;
+        int dcnt = 0;
+        for (int i = 0; i < g_device_count; i++) {
+            if (strcmp(g_devices[i].tg_chat_id, uq.chat_id) == 0) {
+                used += meter_scaled_bytes(g_devices[i].up_bytes + g_devices[i].down_bytes);
+                dcnt++;
+            }
+        }
+        if (dcnt == 0) continue;
+        uint64_t rem = (uq.total_quota_bytes > used) ? (uq.total_quota_bytes - used) : 0;
+        uint32_t pct = (uint32_t)((used * 100ULL) / uq.total_quota_bytes);
+        if (pct > 100) pct = 100;
+        for (int t = 0; t < nth; t++) {
+            uint16_t bit = (uint16_t)(1U << t);
+            if (pct >= th[t] && !(uq.alert_flags & bit)) {
+                g_tg_quotas[q].alert_flags |= bit;
+                uq.alert_flags |= bit;
+                g_flash_dirty = true;
+
+                char ustr[32], qstr[32], rstr[32], msg_adm[700], msg_usr[700], custom_msg[512];
+                char uchat[32], uname_raw[48], uname[128];
+                utf8_copy_clean(uq.chat_id, uchat, sizeof(uchat), false, false);
+                utf8_copy_clean(uq.label[0] ? uq.label : uq.chat_id, uname_raw, sizeof(uname_raw), false, false);
+                html_escape(uname_raw, uname, sizeof(uname));
+                fmt_bytes(used, ustr, sizeof(ustr));
+                fmt_bytes(uq.total_quota_bytes, qstr, sizeof(qstr));
+                fmt_bytes(rem, rstr, sizeof(rstr));
+
+                if (g_config.tg_alert_msgs[t][0]) {
+                    meter_format_alert_template(g_config.tg_alert_msgs[t],
+                                                uname, uchat, (unsigned)th[t],
+                                                ustr, qstr, rstr,
+                                                custom_msg, sizeof(custom_msg));
+                    snprintf(msg_adm, sizeof(msg_adm), "%s", custom_msg);
+                    snprintf(msg_usr, sizeof(msg_usr), "%s", custom_msg);
+                } else {
+                    snprintf(msg_adm, sizeof(msg_adm),
+                             "%s <b>تنبيه استهلاك باقة المستخدم (%u%%)</b>\n"
+                             "👤 المستخدم: <b>%s</b> (<code>%s</code>) • الأجهزة: <b>%d</b>\n"
+                             "📊 المستهلك: <b>%s</b> / <b>%s</b>\n"
+                             "💾 المتبقي: <b>%s</b>%s",
+                             (th[t] >= 100) ? "⛔" : "🔔",
+                             (unsigned)th[t], uname, uchat, dcnt, ustr, qstr, rstr,
+                             (th[t] >= 100) ? "\n🔒 تم إيقاف الإنترنت تلقائياً على جميع أجهزته لانتهاء الباقة." : "");
+                    snprintf(msg_usr, sizeof(msg_usr),
+                             "%s <b>تنبيه استهلاك باقتك الكلية (%u%%)</b>\n"
+                             "📱 أجهزتك المربوطة: <b>%d</b>\n"
+                             "📊 المستهلك: <b>%s</b> / <b>%s</b>\n"
+                             "💾 المتبقي: <b>%s</b>%s",
+                             (th[t] >= 100) ? "⛔" : "🔔",
+                             (unsigned)th[t], dcnt, ustr, qstr, rstr,
+                             (th[t] >= 100) ? "\n🔒 تم إيقاف الإنترنت تلقائياً لانتهاء الباقة.\n➕ يمكنك طلب جيجات إضافية من زر <b>➕ طلب جيجات إضافية</b>." : "");
+                }
+                pthread_mutex_unlock(&g_lock);
+                telegram_broadcast_admins(msg_adm, NULL);
+                if (uchat[0] && !tg_is_admin(uchat)) {
+                    telegram_send_message(uchat, msg_usr, TG_USER_KEYBOARD);
+                }
+                pthread_mutex_lock(&g_lock);
+                if (q >= g_tg_quota_count) break;
+            }
+        }
+    }
+
+    /* 2b. Per-Device Quota alerts ONLY for unlinked devices */
     for (int i = 0; i < g_device_count; i++) {
         rmeter_device_t dc = g_devices[i];
-        if (dc.quota_bytes == 0) continue;
+        if (dc.tg_chat_id[0] != '\0' || dc.quota_bytes == 0) continue;
         uint64_t used = meter_scaled_bytes(dc.up_bytes + dc.down_bytes);
         uint64_t rem = (dc.quota_bytes > used) ? (dc.quota_bytes - used) : 0;
         uint32_t pct = (uint32_t)((used * 100ULL) / dc.quota_bytes);
@@ -1812,29 +1894,33 @@ static void send_admin_tg_users_menu(const char *chat_id, int64_t edit_msg_id) {
         const char *cid = g_tg_quotas[i].chat_id;
         const char *lbl = g_tg_quotas[i].label[0] ? g_tg_quotas[i].label : cid;
         uint64_t lim = g_tg_quotas[i].total_quota_bytes;
-        uint64_t used = 0, alloc = 0;
+        uint64_t used = 0;
         int dcnt = 0;
         for (int d = 0; d < g_device_count; d++) {
             if (strcmp(g_devices[d].tg_chat_id, cid) == 0) {
                 used += meter_scaled_bytes(g_devices[d].up_bytes + g_devices[d].down_bytes);
-                alloc += g_devices[d].quota_bytes;
                 dcnt++;
             }
         }
-        char nm[48], us[24], ls[24], al[24], jnm[36];
+        uint64_t rem = (lim > used) ? (lim - used) : 0;
+        char nm[48], us[24], ls[24], rs[24], jnm[36];
         html_escape(lbl, nm, sizeof(nm));
         json_safe_label(lbl, jnm, sizeof(jnm));
         fmt_bytes(used, us, sizeof(us));
-        if (lim > 0) fmt_bytes(lim, ls, sizeof(ls));
-        else snprintf(ls, sizeof(ls), "مفتوحة");
-        fmt_bytes(alloc, al, sizeof(al));
-        bool over = (lim > 0 && alloc > lim);
+        if (lim > 0) {
+            fmt_bytes(lim, ls, sizeof(ls));
+            fmt_bytes(rem, rs, sizeof(rs));
+        } else {
+            snprintf(ls, sizeof(ls), "مفتوحة");
+            snprintf(rs, sizeof(rs), "∞");
+        }
+        bool exhausted = (lim > 0 && used >= lim);
         pos += snprintf(msg + pos, 2048 - pos,
-                        "• <b>%s</b> (<code>%s</code>)\n  📊 %s / %s | ⚖️ %s (%d)%s\n",
-                        nm, cid, us, ls, al, dcnt, over ? " ⚠️" : "");
+                        "• <b>%s</b> (<code>%s</code>) • %d جهاز\n  📊 %s / %s (متبقي %s)%s\n",
+                        nm, cid, dcnt, us, ls, rs, exhausted ? " ⛔" : "");
         kpos += snprintf(kb + kpos, 2048 - kpos,
-                         "%s[{\"text\":\"👤 %s (%s)%s\",\"callback_data\":\"adm_tgu:%s\"}]",
-                         (i > 0) ? "," : "", jnm, ls, over ? " ⚠️" : "", cid);
+                         "%s[{\"text\":\"👤 %s (%s / %s)%s\",\"callback_data\":\"adm_tgu:%s\"}]",
+                         (i > 0) ? "," : "", jnm, us, ls, exhausted ? " ⛔" : "", cid);
     }
     pthread_mutex_unlock(&g_lock);
 
@@ -1850,9 +1936,9 @@ static void send_admin_tg_users_menu(const char *chat_id, int64_t edit_msg_id) {
 
 static void send_admin_tg_user_detail(const char *chat_id, int64_t edit_msg_id, const char *target_cid) {
     char lbl[48] = {0};
-    uint64_t lim = 0, used = 0, alloc = 0;
+    uint64_t lim = 0, used = 0;
     rmeter_device_t devs[6];
-    int dcnt = 0;
+    int dcnt = 0, total_dcnt = 0;
     bool found = false;
 
     pthread_mutex_lock(&g_lock);
@@ -1864,7 +1950,7 @@ static void send_admin_tg_user_detail(const char *chat_id, int64_t edit_msg_id, 
         for (int i = 0; i < g_device_count; i++) {
             if (strcmp(g_devices[i].tg_chat_id, target_cid) == 0) {
                 used += meter_scaled_bytes(g_devices[i].up_bytes + g_devices[i].down_bytes);
-                alloc += g_devices[i].quota_bytes;
+                total_dcnt++;
                 if (dcnt < 6) devs[dcnt++] = g_devices[i];
             }
         }
@@ -1873,25 +1959,43 @@ static void send_admin_tg_user_detail(const char *chat_id, int64_t edit_msg_id, 
 
     if (!found) { send_admin_tg_users_menu(chat_id, edit_msg_id); return; }
 
-    char nm[64], ls[24], us[24], al[24];
+    uint64_t rem = (lim > used) ? (lim - used) : 0;
+    double pct = (lim > 0) ? (((double)used * 100.0) / (double)lim) : 0.0;
+    if (pct > 100.0) pct = 100.0;
+
+    char nm[64], ls[24], us[24], rs[24];
     html_escape(lbl[0] ? lbl : "-", nm, sizeof(nm));
-    if (lim > 0) fmt_bytes(lim, ls, sizeof(ls));
-    else snprintf(ls, sizeof(ls), "مفتوحة ♾️");
+    if (lim > 0) {
+        fmt_bytes(lim, ls, sizeof(ls));
+        fmt_bytes(rem, rs, sizeof(rs));
+    } else {
+        snprintf(ls, sizeof(ls), "مفتوحة ♾️");
+        snprintf(rs, sizeof(rs), "∞");
+    }
     fmt_bytes(used, us, sizeof(us));
-    fmt_bytes(alloc, al, sizeof(al));
-    bool over = (lim > 0 && alloc > lim);
+    bool exhausted = (lim > 0 && used >= lim);
 
     char *msg = calloc(1, 1024);
     char *kb = calloc(1, 1536);
     if (!msg || !kb) { free(msg); free(kb); return; }
 
-    snprintf(msg, 1024,
-             "👤 <b>إدارة المستخدم: %s</b>\n"
-             "🆔 المعرف: <code>%s</code>\n"
-             "📦 الباقة الكلية: <b>%s</b>\n"
-             "📊 الاستهلاك الكلي: <b>%s</b>\n"
-             "⚖️ الموزع على الأجهزة (%d): <b>%s</b>%s",
-             nm, target_cid, ls, us, dcnt, al, over ? "\n⚠️ <b>تجاوز الحد الكلي!</b>" : "");
+    if (lim > 0) {
+        snprintf(msg, 1024,
+                 "👤 <b>إدارة المستخدم: %s</b>\n"
+                 "🆔 المعرف: <code>%s</code>\n"
+                 "📦 الباقة الكلية المشتركة: <b>%s</b>\n"
+                 "📊 الاستهلاك الكلي (%d أجهزة): <b>%s</b> (%.1f%%)\n"
+                 "💾 المتبقي للمستخدم: <b>%s</b>%s",
+                 nm, target_cid, ls, total_dcnt, us, pct, rs,
+                 exhausted ? "\n⛔ <b>الباقة منتهية (الأجهزة موقوفة تلقائياً)</b>" : "");
+    } else {
+        snprintf(msg, 1024,
+                 "👤 <b>إدارة المستخدم: %s</b>\n"
+                 "🆔 المعرف: <code>%s</code>\n"
+                 "📦 الباقة الكلية المشتركة: <b>%s</b>\n"
+                 "📊 الاستهلاك الكلي (%d أجهزة): <b>%s</b>",
+                 nm, target_cid, ls, total_dcnt, us);
+    }
 
     size_t kpos = snprintf(kb, 1536,
                            "{\"inline_keyboard\":["
@@ -1903,14 +2007,13 @@ static void send_admin_tg_user_detail(const char *chat_id, int64_t edit_msg_id, 
                            "{\"text\":\"مفتوحة\",\"callback_data\":\"tgu_q:%s:0\"}]",
                            target_cid, target_cid, target_cid, target_cid, target_cid, target_cid);
     for (int i = 0; i < dcnt && kpos + 160 < 1400; i++) {
-        char dnm[28], rem_s[24];
+        char dnm[28], u_s[24];
         uint64_t du = meter_scaled_bytes(devs[i].up_bytes + devs[i].down_bytes);
-        uint64_t dr = (devs[i].quota_bytes > du) ? (devs[i].quota_bytes - du) : 0;
         json_safe_label(devs[i].name[0] ? devs[i].name : devs[i].mac, dnm, sizeof(dnm));
-        fmt_bytes(dr, rem_s, sizeof(rem_s));
+        fmt_bytes(du, u_s, sizeof(u_s));
         kpos += snprintf(kb + kpos, 1536 - kpos,
-                         ",[{\"text\":\"📱 %s (متبقي %s)\",\"callback_data\":\"mdev:%s\"}]",
-                         dnm, rem_s, devs[i].mac);
+                         ",[{\"text\":\"📱 %s (سحب %s)\",\"callback_data\":\"mdev:%s\"}]",
+                         dnm, u_s, devs[i].mac);
     }
     snprintf(kb + kpos, 1536 - kpos,
              ",[{\"text\":\"🗑️ حذف المستخدم\",\"callback_data\":\"tgu_del:%s\"},"
@@ -2089,6 +2192,7 @@ static void send_admin_devices_menu_page(const char *chat_id, int64_t edit_msg_i
         fmt_bps(d->cur_up_bps, up, sizeof(up));
 
         if (mpos + 220 < 2350) {
+            bool has_u = (d->tg_chat_id[0] != '\0');
             mn = snprintf(msg + mpos, 2400 - mpos,
                           "%d. <b>%s</b> (<code>%s</code>) %s%s%s\n"
                           "   ⬇️ %s | ⬆️ %s | 📊 %s%s%s\n",
@@ -2097,8 +2201,8 @@ static void send_admin_devices_menu_page(const char *chat_id, int64_t edit_msg_i
                           d->gaming_mode ? " 🎮" : "",
                           d->speed_unlocked ? " 🚀" : "",
                           dn, up, ustr,
-                          d->quota_bytes ? " / " : "",
-                          d->quota_bytes ? qstr : " (∞)");
+                          has_u ? " (👤 مستخدم)" : (d->quota_bytes ? " / " : ""),
+                          has_u ? "" : (d->quota_bytes ? qstr : " (∞)"));
             if (mn > 0) mpos += ((size_t)mn < 2400 - mpos) ? (size_t)mn : (2399 - mpos);
         }
 
@@ -2187,13 +2291,24 @@ static void send_admin_device_control(const char *chat_id, int64_t edit_msg_id, 
     }
     rmeter_device_t d = g_devices[idx];
     uint64_t used = meter_scaled_bytes(d.up_bytes + d.down_bytes);
+    bool is_linked = (d.tg_chat_id[0] != '\0');
+    uint64_t u_lim = 0, u_used = 0;
+    char u_lbl[48] = {0};
+    if (is_linked) {
+        int qi = meter_find_tg_user_quota(d.tg_chat_id);
+        if (qi >= 0) {
+            u_lim = g_tg_quotas[qi].total_quota_bytes;
+            snprintf(u_lbl, sizeof(u_lbl), "%s", g_tg_quotas[qi].label);
+        }
+        u_used = meter_get_tg_user_used_bytes_locked(d.tg_chat_id);
+    }
     pthread_mutex_unlock(&g_lock);
 
     char *msg = calloc(1, 1400);
     char *kb = calloc(1, 1600);
     if (!msg || !kb) { free(msg); free(kb); return; }
 
-    char nm[96], ustr[32], qstr[32], rstr[32], dn[24], up[24], dur[32], cap_str[64];
+    char nm[96], ustr[32], qstr[32], rstr[32], dn[24], up[24], dur[32], cap_str[64], q_line[220];
     html_escape(d.name[0] ? d.name : (d.ip[0] ? d.ip : d.mac), nm, sizeof(nm));
     fmt_bytes(used, ustr, sizeof(ustr));
     fmt_bytes(d.quota_bytes, qstr, sizeof(qstr));
@@ -2214,6 +2329,25 @@ static void send_admin_device_control(const char *chat_id, int64_t edit_msg_id, 
         snprintf(cap_str, sizeof(cap_str), "مفتوحة (بلا تحديد)");
     }
 
+    if (is_linked) {
+        if (u_lim > 0) {
+            char uls[32], urs[32];
+            uint64_t u_rem = (u_lim > u_used) ? (u_lim - u_used) : 0;
+            fmt_bytes(u_lim, uls, sizeof(uls));
+            fmt_bytes(u_rem, urs, sizeof(urs));
+            snprintf(q_line, sizeof(q_line), "استهلاك الجهاز <b>%s</b> (ضمن باقة المستخدم <b>%s</b> • متبقي <b>%s</b>)", ustr, uls, urs);
+        } else {
+            snprintf(q_line, sizeof(q_line), "استهلاك الجهاز <b>%s</b> (ضمن باقة المستخدم المفتوحة ♾️)", ustr);
+        }
+    } else {
+        snprintf(q_line, sizeof(q_line), "%s %s%s (متبقي %s)",
+                 ustr, d.quota_bytes ? "/ " : "(مفتوحة ♾️)", d.quota_bytes ? qstr : "",
+                 d.quota_bytes ? rstr : "∞");
+    }
+
+    char esc_ulbl[96] = {0};
+    if (u_lbl[0]) html_escape(u_lbl, esc_ulbl, sizeof(esc_ulbl));
+
     snprintf(msg, 1400,
              "🎛️ <b>تحكم الجهاز: %s</b>\n\n"
              "🌐 <b>IP:</b> <code>%s</code>%s\n"
@@ -2221,45 +2355,70 @@ static void send_admin_device_control(const char *chat_id, int64_t edit_msg_id, 
              "📡 <b>الاتصال:</b> %s (%s | %s)\n"
              "⚡ <b>السرعة الآن:</b> ⬇️ %s | ⬆️ %s\n"
              "🎚️ <b>تحديد السرعة:</b> %s\n"
-             "📊 <b>الباقة:</b> %s %s%s (متبقي %s)\n"
+             "📊 <b>الاستهلاك:</b> %s\n"
              "🎮 <b>وضع الألعاب VIP:</b> %s\n"
-             "👤 <b>معرف التليجرام:</b> <code>%s</code>",
+             "👤 <b>معرف التليجرام:</b> <code>%s</code>%s%s%s",
              nm, d.ip[0] ? d.ip : "-", d.bound_ip[0] ? " 📌" : "",
              d.mac, d.blocked ? "⛔ محظور" : (d.online ? "🟢 متصل" : "⚪ غير متصل"),
              d.is_wifi ? "Wi-Fi" : "LAN", dur,
              dn, up, cap_str,
-             ustr, d.quota_bytes ? "/ " : "(مفتوحة ♾️)", d.quota_bytes ? qstr : "",
-             d.quota_bytes ? rstr : "∞",
+             q_line,
              d.gaming_mode ? "مفعل ✅" : "غير مفعل",
-             d.tg_chat_id[0] ? d.tg_chat_id : "غير مربوط");
+             is_linked ? d.tg_chat_id : "غير مربوط",
+             esc_ulbl[0] ? " (" : "", esc_ulbl, esc_ulbl[0] ? ")" : "");
 
-    snprintf(kb, 1600,
-             "{\"inline_keyboard\":["
-             "[{\"text\":\"➕ +1G\",\"callback_data\":\"addq:%s:1\"},"
-             "{\"text\":\"➕ +5G\",\"callback_data\":\"addq:%s:5\"},"
-             "{\"text\":\"➕ +10G\",\"callback_data\":\"addq:%s:10\"},"
-             "{\"text\":\"➕ +20G\",\"callback_data\":\"addq:%s:20\"}],"
-             "[{\"text\":\"♾️ باقة مفتوحة\",\"callback_data\":\"addq:%s:0\"},"
-             "{\"text\":\"🔄 تصفير العداد\",\"callback_data\":\"rstu:%s\"}],"
-             "[{\"text\":\"🎚️ تغيير السرعة\",\"callback_data\":\"spdmenu:%s\"},"
-             "{\"text\":\"%s\",\"callback_data\":\"unlim:%s\"}],"
-             "[{\"text\":\"%s\",\"callback_data\":\"vip:%s\"},"
-             "{\"text\":\"%s\",\"callback_data\":\"%s:%s\"}],"
-             "[{\"text\":\"✏️ تعديل الاسم\",\"callback_data\":\"pname:%s\"},"
-             "{\"text\":\"📌 تثبيت IP\",\"callback_data\":\"pip:%s\"},"
-             "{\"text\":\"👤 ربط تليجرام\",\"callback_data\":\"tgp:%s\"}],"
-             "[{\"text\":\"🗑️ حذف\",\"callback_data\":\"deld_ask:%s\"},"
-             "{\"text\":\"🔄 تحديث\",\"callback_data\":\"mdev:%s\"},"
-             "{\"text\":\"🔙 الأجهزة\",\"callback_data\":\"adm_devs:on\"},"
-             "{\"text\":\"🏠 الرئيسية\",\"callback_data\":\"adm_home\"}]"
-             "]}",
-             d.mac, d.mac, d.mac, d.mac,
-             d.mac, d.mac,
-             d.mac, d.speed_unlocked ? "🔒 تطبيق التحديد" : "🚀 فتح السرعة", d.mac,
-             d.gaming_mode ? "🎮 إلغاء VIP" : "🎮 تفعيل VIP", d.mac,
-             d.blocked ? "✅ فك الحظر" : "⛔ حظر الجهاز", d.blocked ? "ublk" : "blk", d.mac,
-             d.mac, d.mac, d.mac,
-             d.mac, d.mac);
+    if (is_linked) {
+        snprintf(kb, 1600,
+                 "{\"inline_keyboard\":["
+                 "[{\"text\":\"👤 باقة المستخدم\",\"callback_data\":\"adm_tgu:%s\"},"
+                 "{\"text\":\"🔄 تصفير العداد\",\"callback_data\":\"rstu:%s\"}],"
+                 "[{\"text\":\"🎚️ تغيير السرعة\",\"callback_data\":\"spdmenu:%s\"},"
+                 "{\"text\":\"%s\",\"callback_data\":\"unlim:%s\"}],"
+                 "[{\"text\":\"%s\",\"callback_data\":\"vip:%s\"},"
+                 "{\"text\":\"%s\",\"callback_data\":\"%s:%s\"}],"
+                 "[{\"text\":\"✏️ تعديل الاسم\",\"callback_data\":\"pname:%s\"},"
+                 "{\"text\":\"📌 تثبيت IP\",\"callback_data\":\"pip:%s\"},"
+                 "{\"text\":\"👤 ربط تليجرام\",\"callback_data\":\"tgp:%s\"}],"
+                 "[{\"text\":\"🗑️ حذف\",\"callback_data\":\"deld_ask:%s\"},"
+                 "{\"text\":\"🔄 تحديث\",\"callback_data\":\"mdev:%s\"},"
+                 "{\"text\":\"🔙 الأجهزة\",\"callback_data\":\"adm_devs:on\"},"
+                 "{\"text\":\"🏠 الرئيسية\",\"callback_data\":\"adm_home\"}]"
+                 "]}",
+                 d.tg_chat_id, d.mac,
+                 d.mac, d.speed_unlocked ? "🔒 تطبيق التحديد" : "🚀 فتح السرعة", d.mac,
+                 d.gaming_mode ? "🎮 إلغاء VIP" : "🎮 تفعيل VIP", d.mac,
+                 d.blocked ? "✅ فك الحظر" : "⛔ حظر الجهاز", d.blocked ? "ublk" : "blk", d.mac,
+                 d.mac, d.mac, d.mac,
+                 d.mac, d.mac);
+    } else {
+        snprintf(kb, 1600,
+                 "{\"inline_keyboard\":["
+                 "[{\"text\":\"➕ +1G\",\"callback_data\":\"addq:%s:1\"},"
+                 "{\"text\":\"➕ +5G\",\"callback_data\":\"addq:%s:5\"},"
+                 "{\"text\":\"➕ +10G\",\"callback_data\":\"addq:%s:10\"},"
+                 "{\"text\":\"➕ +20G\",\"callback_data\":\"addq:%s:20\"}],"
+                 "[{\"text\":\"♾️ باقة مفتوحة\",\"callback_data\":\"addq:%s:0\"},"
+                 "{\"text\":\"🔄 تصفير العداد\",\"callback_data\":\"rstu:%s\"}],"
+                 "[{\"text\":\"🎚️ تغيير السرعة\",\"callback_data\":\"spdmenu:%s\"},"
+                 "{\"text\":\"%s\",\"callback_data\":\"unlim:%s\"}],"
+                 "[{\"text\":\"%s\",\"callback_data\":\"vip:%s\"},"
+                 "{\"text\":\"%s\",\"callback_data\":\"%s:%s\"}],"
+                 "[{\"text\":\"✏️ تعديل الاسم\",\"callback_data\":\"pname:%s\"},"
+                 "{\"text\":\"📌 تثبيت IP\",\"callback_data\":\"pip:%s\"},"
+                 "{\"text\":\"👤 ربط تليجرام\",\"callback_data\":\"tgp:%s\"}],"
+                 "[{\"text\":\"🗑️ حذف\",\"callback_data\":\"deld_ask:%s\"},"
+                 "{\"text\":\"🔄 تحديث\",\"callback_data\":\"mdev:%s\"},"
+                 "{\"text\":\"🔙 الأجهزة\",\"callback_data\":\"adm_devs:on\"},"
+                 "{\"text\":\"🏠 الرئيسية\",\"callback_data\":\"adm_home\"}]"
+                 "]}",
+                 d.mac, d.mac, d.mac, d.mac,
+                 d.mac, d.mac,
+                 d.mac, d.speed_unlocked ? "🔒 تطبيق التحديد" : "🚀 فتح السرعة", d.mac,
+                 d.gaming_mode ? "🎮 إلغاء VIP" : "🎮 تفعيل VIP", d.mac,
+                 d.blocked ? "✅ فك الحظر" : "⛔ حظر الجهاز", d.blocked ? "ublk" : "blk", d.mac,
+                 d.mac, d.mac, d.mac,
+                 d.mac, d.mac);
+    }
 
     tg_edit_or_send(chat_id, edit_msg_id, msg, kb);
     free(msg);
@@ -2639,33 +2798,99 @@ static void send_admin_ota_menu(const char *chat_id, int64_t edit_msg_id) {
     free(kb);
 }
 
-/* ==================== NORMAL USER PRIVATE VIEW ==================== */
+/* ==================== NORMAL USER PRIVATE VIEW & EXTRA GB REQUESTS ==================== */
 
-static void notify_admin_if_user_overage(const char *admin_chat_id, const char *mac) {
-    char dchat[RMETER_MAX_CHAT_ID] = {0};
-    pthread_mutex_lock(&g_lock);
-    int idx = meter_find_by_mac_or_ip(mac);
-    if (idx >= 0) snprintf(dchat, sizeof(dchat), "%s", g_devices[idx].tg_chat_id);
-    pthread_mutex_unlock(&g_lock);
-    if (!dchat[0]) return;
-    uint64_t sum = 0, limit = 0;
-    if (meter_check_tg_user_overage(dchat, &sum, &limit)) {
-        char sstr[32], lstr[32], warn[320];
-        fmt_bytes(sum, sstr, sizeof(sstr));
-        fmt_bytes(limit, lstr, sizeof(lstr));
-        snprintf(warn, sizeof(warn),
-                 "⚠️ <b>تنبيه تجاوز باقة المستخدم!</b>\n"
-                 "🆔 المعرف: <code>%s</code>\n"
-                 "📊 مجموع باقات أجهزته: <b>%s</b> (الحد الكلي: <b>%s</b>)",
-                 dchat, sstr, lstr);
-        telegram_send_message(admin_chat_id, warn, NULL);
+static void resolve_user_display_label_locked(const char *chat_id, char *out, size_t out_sz) {
+    if (!out || !out_sz) return;
+    out[0] = '\0';
+    int qidx = meter_find_tg_user_quota(chat_id);
+    if (qidx >= 0 && g_tg_quotas[qidx].label[0]) {
+        snprintf(out, out_sz, "%s", g_tg_quotas[qidx].label);
+        return;
     }
+    for (int i = 0; i < s_tg_user_count; i++) {
+        if (strcmp(s_tg_users[i].chat_id, chat_id) == 0 && s_tg_users[i].name[0]) {
+            snprintf(out, out_sz, "%s", s_tg_users[i].name);
+            return;
+        }
+    }
+    for (int i = 0; i < g_device_count; i++) {
+        if (strcmp(g_devices[i].tg_chat_id, chat_id) == 0 && g_devices[i].name[0]) {
+            snprintf(out, out_sz, "%s", g_devices[i].name);
+            return;
+        }
+    }
+    snprintf(out, out_sz, "%s", chat_id);
+}
+
+static uint32_t qreq_create(const char *chat_id, const char *label, uint64_t req_bytes) {
+    pthread_mutex_lock(&s_qreq_lock);
+    time_t now = time(NULL);
+    int slot = -1;
+    time_t oldest_t = 0;
+    int oldest_idx = 0;
+    for (int i = 0; i < 12; i++) {
+        if (s_qreqs[i].active && (now - s_qreqs[i].created_at) > 86400 * 3) {
+            s_qreqs[i].active = false;
+        }
+        if (!s_qreqs[i].active) {
+            slot = i;
+            break;
+        }
+        if (i == 0 || s_qreqs[i].created_at < oldest_t) {
+            oldest_t = s_qreqs[i].created_at;
+            oldest_idx = i;
+        }
+    }
+    if (slot < 0) slot = oldest_idx;
+    uint32_t id = s_qreq_seq++;
+    if (s_qreq_seq == 0) s_qreq_seq = 1;
+    memset(&s_qreqs[slot], 0, sizeof(s_qreqs[slot]));
+    s_qreqs[slot].id = id;
+    snprintf(s_qreqs[slot].user_chat_id, sizeof(s_qreqs[slot].user_chat_id), "%s", chat_id);
+    snprintf(s_qreqs[slot].user_label, sizeof(s_qreqs[slot].user_label), "%s", label ? label : chat_id);
+    s_qreqs[slot].req_bytes = req_bytes;
+    s_qreqs[slot].created_at = now;
+    s_qreqs[slot].active = true;
+    pthread_mutex_unlock(&s_qreq_lock);
+    return id;
+}
+
+static bool qreq_peek(uint32_t id, tg_quota_req_t *out) {
+    if (id == 0) return false;
+    bool ok = false;
+    pthread_mutex_lock(&s_qreq_lock);
+    for (int i = 0; i < 12; i++) {
+        if (s_qreqs[i].active && s_qreqs[i].id == id) {
+            if (out) *out = s_qreqs[i];
+            ok = true;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&s_qreq_lock);
+    return ok;
+}
+
+static bool qreq_pop(uint32_t id, tg_quota_req_t *out) {
+    if (id == 0) return false;
+    bool ok = false;
+    pthread_mutex_lock(&s_qreq_lock);
+    for (int i = 0; i < 12; i++) {
+        if (s_qreqs[i].active && s_qreqs[i].id == id) {
+            if (out) *out = s_qreqs[i];
+            s_qreqs[i].active = false;
+            ok = true;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&s_qreq_lock);
+    return ok;
 }
 
 static void send_normal_user_report(const char *chat_id) {
     rmeter_device_t own[8];
-    int n = 0;
-    uint64_t user_limit = 0, sum_alloc = 0, sum_used = 0;
+    int n = 0, total_n = 0;
+    uint64_t user_limit = 0, sum_used = 0;
     char ulabel[48] = {0};
     pthread_mutex_lock(&g_lock);
     int qidx = meter_find_tg_user_quota(chat_id);
@@ -2675,14 +2900,14 @@ static void send_normal_user_report(const char *chat_id) {
     }
     for (int i = 0; i < g_device_count; i++) {
         if (strcmp(g_devices[i].tg_chat_id, chat_id) == 0) {
-            sum_alloc += g_devices[i].quota_bytes;
             sum_used += meter_scaled_bytes(g_devices[i].up_bytes + g_devices[i].down_bytes);
+            total_n++;
             if (n < 8) own[n++] = g_devices[i];
         }
     }
     pthread_mutex_unlock(&g_lock);
 
-    if (n == 0) {
+    if (total_n == 0) {
         char msg[320];
         snprintf(msg, sizeof(msg),
                  "👋 مرحباً بك!\nChat ID الخاص بك: <code>%s</code>\n\n"
@@ -2694,34 +2919,42 @@ static void send_normal_user_report(const char *chat_id) {
 
     char *msg = calloc(1, 2048);
     if (!msg) return;
-    size_t pos = snprintf(msg, 2048, "📱 <b>بيانات أجهزتك المربوطة (%d):</b>\n", n);
+    size_t pos = snprintf(msg, 2048, "📱 <b>باقتك وأجهزتك المربوطة (%d):</b>\n", total_n);
     if (user_limit > 0) {
-        char lstr[32], astr[32], ustr_all[32], unalloc[32];
-        uint64_t pool_rem = (user_limit > sum_alloc) ? (user_limit - sum_alloc) : 0;
+        char lstr[32], ustr_all[32], rstr_all[32];
+        uint64_t pool_rem = (user_limit > sum_used) ? (user_limit - sum_used) : 0;
+        double pct = ((double)sum_used * 100.0) / (double)user_limit;
+        if (pct > 100.0) pct = 100.0;
         fmt_bytes(user_limit, lstr, sizeof(lstr));
-        fmt_bytes(sum_alloc, astr, sizeof(astr));
         fmt_bytes(sum_used, ustr_all, sizeof(ustr_all));
-        fmt_bytes(pool_rem, unalloc, sizeof(unalloc));
+        fmt_bytes(pool_rem, rstr_all, sizeof(rstr_all));
         pos += snprintf(msg + pos, 2048 - pos,
-                        "🎁 <b>باقتك الكلية:</b> %s | <b>المستخدم:</b> %s\n"
-                        "📦 <b>الموزع على الأجهزة:</b> %s | <b>غير موزع:</b> %s\n",
-                        lstr, ustr_all, astr, unalloc);
+                        "🎁 <b>باقتك الكلية المشتركة:</b> %s\n"
+                        "📊 <b>إجمالي المستهلك:</b> %s (<b>%.1f%%</b>)\n"
+                        "💾 <b>المتبقي لكل أجهزتك:</b> <b>%s</b>%s\n",
+                        lstr, ustr_all, pct, rstr_all,
+                        (sum_used >= user_limit) ? "\n⛔ <b>انتهت الباقة!</b> اضغط <b>➕ طلب جيجات إضافية</b> لطلب التزويد." : "");
+    } else {
+        char ustr_all[32];
+        fmt_bytes(sum_used, ustr_all, sizeof(ustr_all));
+        pos += snprintf(msg + pos, 2048 - pos,
+                        "🎁 <b>باقتك الكلية:</b> مفتوحة ♾️ | <b>إجمالي المستهلك:</b> %s\n",
+                        ustr_all);
     }
     pos += snprintf(msg + pos, 2048 - pos, "\n");
     time_t now = time(NULL);
 
-    for (int i = 0; i < n && pos + 280 < 2000; i++) {
+    for (int i = 0; i < n && pos + 260 < 2000; i++) {
         rmeter_device_t *d = &own[i];
-        uint64_t used = meter_scaled_bytes(d->up_bytes + d->down_bytes);
-        uint64_t rem = (d->quota_bytes > used) ? (d->quota_bytes - used) : 0;
-        double pct = (d->quota_bytes > 0) ? (((double)used * 100.0) / (double)d->quota_bytes) : 0.0;
-        if (pct > 100.0) pct = 100.0;
+        uint64_t used_dn = meter_scaled_bytes(d->down_bytes);
+        uint64_t used_up = meter_scaled_bytes(d->up_bytes);
+        uint64_t used = used_dn + used_up;
 
-        char nm[64], ustr[32], qstr[32], rstr[32], dn[24], up[24], dur[32], spd_mode[48];
-        html_escape(d->name[0] ? d->name : d->ip, nm, sizeof(nm));
+        char nm[64], ustr[32], dstr[24], upstr[24], dn[24], up[24], dur[32], spd_mode[48];
+        html_escape(d->name[0] ? d->name : (d->ip[0] ? d->ip : d->mac), nm, sizeof(nm));
         fmt_bytes(used, ustr, sizeof(ustr));
-        fmt_bytes(d->quota_bytes, qstr, sizeof(qstr));
-        fmt_bytes(rem, rstr, sizeof(rstr));
+        fmt_bytes(used_dn, dstr, sizeof(dstr));
+        fmt_bytes(used_up, upstr, sizeof(upstr));
         fmt_bps(d->cur_down_bps, dn, sizeof(dn));
         fmt_bps(d->cur_up_bps, up, sizeof(up));
         fmt_dur((d->online && d->connected_at > 0 && now >= d->connected_at) ? (now - d->connected_at) : 0, dur, sizeof(dur));
@@ -2735,149 +2968,204 @@ static void send_normal_user_report(const char *chat_id) {
                         "   📡 الحالة: %s (%s)%s\n"
                         "   ⚡ السرعة: ⬇️ <b>%s</b> | ⬆️ <b>%s</b>\n"
                         "   🎚️ الحد: %s\n"
-                        "   📊 الاستهلاك: <b>%s</b>",
+                        "   📊 مسحوب الجهاز: <b>%s</b> (⬇️ %s • ⬆️ %s)\n\n",
                         nm, d->ip[0] ? d->ip : d->mac,
                         d->blocked ? "⛔ محظور" : (d->online ? "🟢 متصل" : "⚪ غير متصل"),
                         dur, d->gaming_mode ? " 🎮" : "",
-                        dn, up, spd_mode, ustr);
-        if (d->quota_bytes > 0) {
-            pos += snprintf(msg + pos, 2048 - pos, " / <b>%s</b> (%.0f%%)\n   💾 المتبقي: <b>%s</b>\n\n",
-                            qstr, pct, rstr);
-        } else {
-            pos += snprintf(msg + pos, 2048 - pos, " (باقة مفتوحة ♾️)\n\n");
-        }
+                        dn, up, spd_mode, ustr, dstr, upstr);
     }
 
     telegram_send_message(chat_id, msg, TG_USER_KEYBOARD);
     free(msg);
 }
 
-static void send_user_alloc_menu(const char *chat_id, int64_t edit_msg_id) {
-    rmeter_device_t own[8];
-    int n = 0;
-    uint64_t user_limit = 0, sum_alloc = 0;
+static void send_user_extra_gb_menu(const char *chat_id, int64_t edit_msg_id) {
+    int total_n = 0;
+    uint64_t user_limit = 0, sum_used = 0;
     pthread_mutex_lock(&g_lock);
     int qidx = meter_find_tg_user_quota(chat_id);
     if (qidx >= 0) user_limit = g_tg_quotas[qidx].total_quota_bytes;
     for (int i = 0; i < g_device_count; i++) {
         if (strcmp(g_devices[i].tg_chat_id, chat_id) == 0) {
-            sum_alloc += g_devices[i].quota_bytes;
-            if (n < 8) own[n++] = g_devices[i];
+            sum_used += meter_scaled_bytes(g_devices[i].up_bytes + g_devices[i].down_bytes);
+            total_n++;
         }
     }
     pthread_mutex_unlock(&g_lock);
 
-    if (n == 0) {
-        tg_edit_or_send(chat_id, edit_msg_id, "⛔ لا توجد أجهزة مربوطة بمعرفك حالياً.", NULL);
+    if (total_n == 0) {
+        tg_edit_or_send(chat_id, edit_msg_id,
+                        "⛔ لا توجد أجهزة مربوطة بمعرفك حالياً. أرسل معرفك للمشرف لربط جهازك أولاً.", NULL);
         return;
     }
     if (user_limit == 0) {
         tg_edit_or_send(chat_id, edit_msg_id,
-                        "ℹ️ لم يحدد المشرف باقة كلية قابلة للتوزيع لحسابك بعد.\nيمكنك متابعة استهلاكك من زر <b>📊 استهلاكي</b>.",
-                        NULL);
+                        "♾️ باقتك الحالية مفتوحة بلا حد أقصى بالفعل! لا تحتاج لطلب جيجات إضافية.", NULL);
         return;
     }
 
-    uint64_t pool_rem = (user_limit > sum_alloc) ? (user_limit - sum_alloc) : 0;
-    char lstr[32], astr[32], rstr[32];
+    pend_set(chat_id, PEND_USER_REQ_GB, "");
+    uint64_t rem = (user_limit > sum_used) ? (user_limit - sum_used) : 0;
+    char lstr[32], ustr[32], rstr[32];
     fmt_bytes(user_limit, lstr, sizeof(lstr));
-    fmt_bytes(sum_alloc, astr, sizeof(astr));
-    fmt_bytes(pool_rem, rstr, sizeof(rstr));
+    fmt_bytes(sum_used, ustr, sizeof(ustr));
+    fmt_bytes(rem, rstr, sizeof(rstr));
 
-    char *msg = calloc(1, 1600);
-    char *kb = calloc(1, 1600);
-    if (!msg || !kb) { free(msg); free(kb); return; }
+    char msg[640];
+    snprintf(msg, sizeof(msg),
+             "➕ <b>طلب جيجات إضافية لباقتك</b>\n\n"
+             "🎁 <b>باقتك الكلية الحالية:</b> %s\n"
+             "📊 <b>المستهلك:</b> %s | <b>المتبقي:</b> %s\n\n"
+             "✍️ <b>اكتب الآن عدد الجيجات الإضافية</b> التي تريد طلبها من المشرف (مثال: <code>15</code> أو <code>30</code>)، أو اختر من الأزرار السريعة:",
+             lstr, ustr, rstr);
 
-    size_t pos = snprintf(msg, 1600,
-                          "⚖️ <b>توزيع الباقة على أجهزتك (%d):</b>\n\n"
-                          "🎁 <b>باقتك الكلية:</b> %s\n"
-                          "📦 <b>الموزع حالياً:</b> %s\n"
-                          "💡 <b>المتاح للتوزيع:</b> %s\n\n"
-                          "اختر الجهاز لتعديل حصته:",
-                          n, lstr, astr, rstr);
-    (void)pos;
-
-    size_t kpos = snprintf(kb, 1600, "{\"inline_keyboard\":[");
-    for (int i = 0; i < n && kpos + 180 < 1550; i++) {
-        rmeter_device_t *d = &own[i];
-        uint64_t used = meter_scaled_bytes(d->up_bytes + d->down_bytes);
-        uint64_t rem = (d->quota_bytes > used) ? (d->quota_bytes - used) : 0;
-        char nm[32], rem_s[24], q_s[24], lbl[96];
-        json_safe_label(d->name[0] ? d->name : d->mac, nm, sizeof(nm));
-        fmt_bytes(rem, rem_s, sizeof(rem_s));
-        fmt_bytes(d->quota_bytes, q_s, sizeof(q_s));
-        snprintf(lbl, sizeof(lbl), "📱 %s (متبقي %s / %s)", nm, rem_s, q_s);
-        kpos += snprintf(kb + kpos, 1600 - kpos,
-                         "%s[{\"text\":\"%s\",\"callback_data\":\"u_dev:%s\"}]",
-                         (i > 0) ? "," : "", lbl, d->mac);
-    }
-    snprintf(kb + kpos, 1600 - kpos,
-             "%s[{\"text\":\"🔄 تحديث\",\"callback_data\":\"u_alloc\"}]]}",
-             (n > 0) ? "," : "");
+    const char *kb =
+        "{\"inline_keyboard\":["
+        "[{\"text\":\"➕ 5 GB\",\"callback_data\":\"ureq_q:5\"},"
+        "{\"text\":\"➕ 10 GB\",\"callback_data\":\"ureq_q:10\"}],"
+        "[{\"text\":\"➕ 20 GB\",\"callback_data\":\"ureq_q:20\"},"
+        "{\"text\":\"➕ 50 GB\",\"callback_data\":\"ureq_q:50\"}],"
+        "[{\"text\":\"❌ إلغاء\",\"callback_data\":\"u_cancel_pend\"}]"
+        "]}";
 
     tg_edit_or_send(chat_id, edit_msg_id, msg, kb);
-    free(msg);
-    free(kb);
 }
 
-static void send_user_dev_alloc_menu(const char *chat_id, int64_t edit_msg_id, const char *mac) {
-    rmeter_device_t dev;
-    bool found = false;
-    uint64_t user_limit = 0, sum_alloc = 0;
+static void submit_user_extra_gb_request(const char *chat_id, double gb, int64_t edit_msg_id) {
+    if (gb <= 0.0 || gb > 10000.0) {
+        telegram_send_message(chat_id, "⚠️ أرسل رقماً صحيحاً بالجيجابايت بين <code>0.5</code> و<code>10000</code> (مثال: <code>20</code>).", TG_USER_KEYBOARD);
+        return;
+    }
+    int total_n = 0;
+    uint64_t user_limit = 0, sum_used = 0;
+    char ulabel_raw[48] = {0};
+    uint64_t unit = 1073741824ULL;
+
     pthread_mutex_lock(&g_lock);
+    unit = (g_config.gb_standard == 1000) ? 1000000000ULL : 1073741824ULL;
     int qidx = meter_find_tg_user_quota(chat_id);
     if (qidx >= 0) user_limit = g_tg_quotas[qidx].total_quota_bytes;
     for (int i = 0; i < g_device_count; i++) {
         if (strcmp(g_devices[i].tg_chat_id, chat_id) == 0) {
-            sum_alloc += g_devices[i].quota_bytes;
-            if (strcmp(g_devices[i].mac, mac) == 0) {
-                dev = g_devices[i];
-                found = true;
-            }
+            sum_used += meter_scaled_bytes(g_devices[i].up_bytes + g_devices[i].down_bytes);
+            total_n++;
         }
     }
+    resolve_user_display_label_locked(chat_id, ulabel_raw, sizeof(ulabel_raw));
     pthread_mutex_unlock(&g_lock);
 
-    if (!found || user_limit == 0) {
-        send_user_alloc_menu(chat_id, edit_msg_id);
+    if (total_n == 0 || user_limit == 0) {
+        tg_edit_or_send(chat_id, edit_msg_id, "ℹ️ لا يمكن إرسال الطلب حالياً (تحقق من ربط أجهزتك وباقتك).", NULL);
         return;
     }
 
-    uint64_t used = meter_scaled_bytes(dev.up_bytes + dev.down_bytes);
-    uint64_t rem = (dev.quota_bytes > used) ? (dev.quota_bytes - used) : 0;
-    uint64_t pool_rem = (user_limit > sum_alloc) ? (user_limit - sum_alloc) : 0;
+    uint64_t req_bytes = (uint64_t)(gb * (double)unit + 0.5);
+    if (req_bytes == 0) req_bytes = 1;
+    pend_clear(chat_id);
 
-    char nm[64], u_s[32], q_s[32], r_s[32], p_s[32], l_s[32];
-    html_escape(dev.name[0] ? dev.name : dev.mac, nm, sizeof(nm));
-    fmt_bytes(used, u_s, sizeof(u_s));
-    fmt_bytes(dev.quota_bytes, q_s, sizeof(q_s));
-    fmt_bytes(rem, r_s, sizeof(r_s));
-    fmt_bytes(pool_rem, p_s, sizeof(p_s));
-    fmt_bytes(user_limit, l_s, sizeof(l_s));
+    uint32_t req_id = qreq_create(chat_id, ulabel_raw, req_bytes);
+    uint64_t rem = (user_limit > sum_used) ? (user_limit - sum_used) : 0;
+    uint64_t after_limit = user_limit + req_bytes;
 
-    char msg[640];
-    snprintf(msg, sizeof(msg),
-             "📱 <b>تعديل باقة الجهاز: %s</b>\n\n"
-             "📊 <b>المستهلك:</b> %s\n"
+    char req_s[32], lim_s[32], used_s[32], rem_s[32], after_s[32], uname[96];
+    fmt_bytes(req_bytes, req_s, sizeof(req_s));
+    fmt_bytes(user_limit, lim_s, sizeof(lim_s));
+    fmt_bytes(sum_used, used_s, sizeof(used_s));
+    fmt_bytes(rem, rem_s, sizeof(rem_s));
+    fmt_bytes(after_limit, after_s, sizeof(after_s));
+    html_escape(ulabel_raw[0] ? ulabel_raw : chat_id, uname, sizeof(uname));
+
+    char umsg[384];
+    snprintf(umsg, sizeof(umsg),
+             "📨 <b>تم إرسال طلبك للمشرف بنجاح!</b>\n"
+             "➕ الكمية المطلوبة: <b>%s</b>\n"
+             "⏳ سيصلك إشعار فور موافقة المشرف أو تعديل الكمية.",
+             req_s);
+    if (edit_msg_id > 0) {
+        tg_edit_or_send(chat_id, edit_msg_id, umsg, NULL);
+    } else {
+        telegram_send_message(chat_id, umsg, TG_USER_KEYBOARD);
+    }
+
+    char amsg[768], akb[512];
+    snprintf(amsg, sizeof(amsg),
+             "📩 <b>طلب جيجات إضافية من مستخدم</b>\n\n"
+             "👤 <b>المستخدم:</b> %s (<code>%s</code>) • %d جهاز\n"
              "📦 <b>الباقة الحالية:</b> %s\n"
-             "💾 <b>المتبقي للجهاز:</b> %s\n"
-             "💡 <b>المتاح غير الموزع من باقتك (%s):</b> %s",
-             nm, u_s, q_s, r_s, l_s, p_s);
+             "📊 <b>المستهلك:</b> %s (المتبقي: <b>%s</b>)\n"
+             "➕ <b>الكمية المطلوبة:</b> <b>%s</b>\n"
+             "🎯 <b>الباقة بعد الموافقة:</b> <b>%s</b>",
+             uname, chat_id, total_n, lim_s, used_s, rem_s, req_s, after_s);
 
-    char kb[900];
-    snprintf(kb, sizeof(kb),
+    char btn_req_s[24];
+    json_safe_label(req_s, btn_req_s, sizeof(btn_req_s));
+    snprintf(akb, sizeof(akb),
              "{\"inline_keyboard\":["
-             "[{\"text\":\"➕ 5 GB\",\"callback_data\":\"u_adj:%s:5\"},"
-             "{\"text\":\"➕ 10 GB\",\"callback_data\":\"u_adj:%s:10\"}],"
-             "[{\"text\":\"➖ 5 GB\",\"callback_data\":\"u_adj:%s:-5\"},"
-             "{\"text\":\"➖ 10 GB\",\"callback_data\":\"u_adj:%s:-10\"}],"
-             "[{\"text\":\"📥 سحب كل المتاح (%s)\",\"callback_data\":\"u_take:%s\"}],"
-             "[{\"text\":\"✏️ إدخال رقم جيجا يدوياً\",\"callback_data\":\"u_pinp:%s\"}],"
-             "[{\"text\":\"🔙 رجوع لأجهزتي\",\"callback_data\":\"u_alloc\"}]"
+             "[{\"text\":\"✅ موافقة (+%s)\",\"callback_data\":\"qreq_ok:%u\"},"
+             "{\"text\":\"✏️ تعديل العدد\",\"callback_data\":\"qreq_ed:%u\"}],"
+             "[{\"text\":\"❌ رفض الطلب\",\"callback_data\":\"qreq_no:%u\"}]"
              "]}",
-             dev.mac, dev.mac, dev.mac, dev.mac, p_s, dev.mac, dev.mac);
+             btn_req_s, (unsigned)req_id, (unsigned)req_id, (unsigned)req_id);
 
-    tg_edit_or_send(chat_id, edit_msg_id, msg, kb);
+    telegram_broadcast_admins(amsg, akb);
+}
+
+static void apply_admin_qreq_decision(const char *admin_chat_id, int64_t edit_msg_id,
+                                      const tg_quota_req_t *rq, uint64_t add_bytes, bool was_edited) {
+    char uname[96];
+    html_escape(rq->user_label[0] ? rq->user_label : rq->user_chat_id, uname, sizeof(uname));
+
+    if (add_bytes == 0) {
+        char amsg[320], umsg[256];
+        snprintf(amsg, sizeof(amsg),
+                 "❌ <b>تم رفض طلب الجيجات الإضافية</b>\n"
+                 "👤 المستخدم: <b>%s</b> (<code>%s</code>)",
+                 uname, rq->user_chat_id);
+        if (edit_msg_id > 0) tg_edit_or_send(admin_chat_id, edit_msg_id, amsg, NULL);
+        else telegram_send_message(admin_chat_id, amsg, TG_ADMIN_KEYBOARD);
+
+        snprintf(umsg, sizeof(umsg),
+                 "❌ عذراً، تم رفض طلب الجيجات الإضافية من قِبل المشرف.");
+        telegram_send_message(rq->user_chat_id, umsg, TG_USER_KEYBOARD);
+        return;
+    }
+
+    uint64_t new_total = 0;
+    if (!meter_add_tg_user_quota(rq->user_chat_id, add_bytes, &new_total)) {
+        telegram_send_message(admin_chat_id, "⚠️ تعذر تحديث باقة المستخدم (تحقق من الحد الأقصى للمستخدمين).", TG_ADMIN_KEYBOARD);
+        return;
+    }
+    meter_save_all();
+    meter_write_ram_json();
+
+    uint64_t used = 0;
+    pthread_mutex_lock(&g_lock);
+    used = meter_get_tg_user_used_bytes_locked(rq->user_chat_id);
+    pthread_mutex_unlock(&g_lock);
+    uint64_t rem = (new_total > used) ? (new_total - used) : 0;
+
+    char add_s[32], tot_s[32], rem_s[32];
+    fmt_bytes(add_bytes, add_s, sizeof(add_s));
+    fmt_bytes(new_total, tot_s, sizeof(tot_s));
+    fmt_bytes(rem, rem_s, sizeof(rem_s));
+
+    char amsg[560], umsg[560];
+    snprintf(amsg, sizeof(amsg),
+             "✅ <b>تمت الموافقة وإضافة الجيجات بنجاح%s</b>\n"
+             "👤 المستخدم: <b>%s</b> (<code>%s</code>)\n"
+             "➕ المضاف: <b>%s</b>\n"
+             "📦 الباقة الكلية الآن: <b>%s</b> (المتبقي: <b>%s</b>)",
+             was_edited ? " (بعد التعديل)" : "", uname, rq->user_chat_id, add_s, tot_s, rem_s);
+    if (edit_msg_id > 0) tg_edit_or_send(admin_chat_id, edit_msg_id, amsg, NULL);
+    else telegram_send_message(admin_chat_id, amsg, TG_ADMIN_KEYBOARD);
+
+    snprintf(umsg, sizeof(umsg),
+             "✅ <b>تمت الموافقة على طلب الجيجات الإضافية%s!</b>\n"
+             "➕ تمت إضافة: <b>%s</b>\n"
+             "🎁 باقتك الكلية الآن: <b>%s</b>\n"
+             "💾 المتبقي المتاح لكل أجهزتك: <b>%s</b>",
+             was_edited ? " (بقيمة معدلة من المشرف)" : "", add_s, tot_s, rem_s);
+    telegram_send_message(rq->user_chat_id, umsg, TG_USER_KEYBOARD);
 }
 
 static void send_user_vip_menu(const char *chat_id, int64_t edit_msg_id) {
@@ -2966,9 +3254,21 @@ static void send_user_vip_dur_menu(const char *chat_id, int64_t edit_msg_id, con
 static void send_prompt_msg(const char *chat_id, int64_t edit_msg_id, const char *text);
 
 static bool handle_callback_user(const char *cb_id, const char *chat_id, int64_t msg_id, const char *data) {
-    if (strcmp(data, "u_alloc") == 0) {
-        send_user_alloc_menu(chat_id, msg_id);
+    if (strcmp(data, "u_cancel_pend") == 0 || strcmp(data, "cancel_pend") == 0) {
+        pend_clear(chat_id);
+        tg_edit_or_send(chat_id, msg_id, "❌ تم إلغاء العملية.", NULL);
         tg_answer_callback_sync(cb_id, NULL);
+        return true;
+    }
+    if (strcmp(data, "ureq_menu") == 0) {
+        send_user_extra_gb_menu(chat_id, msg_id);
+        tg_answer_callback_sync(cb_id, NULL);
+        return true;
+    }
+    if (strncmp(data, "ureq_q:", 7) == 0) {
+        double gb = atof(data + 7);
+        submit_user_extra_gb_request(chat_id, gb, msg_id);
+        tg_answer_callback_sync(cb_id, "📨 تم إرسال الطلب للمشرف");
         return true;
     }
     if (strcmp(data, "uvip_list") == 0) {
@@ -2983,7 +3283,9 @@ static bool handle_callback_user(const char *cb_id, const char *chat_id, int64_t
     }
     if (strncmp(data, "uvip_pinp:", 10) == 0) {
         pend_set(chat_id, PEND_USER_VIP_MIN, data + 10);
-        send_prompt_msg(chat_id, msg_id, "⏱️ أرسل الآن مدة تفعيل VIP بالدقائق (مثال: <code>45</code> أو <code>120</code>):");
+        tg_edit_or_send(chat_id, msg_id,
+                        "⏱️ أرسل الآن مدة تفعيل VIP بالدقائق (مثال: <code>45</code> أو <code>120</code>):",
+                        "{\"inline_keyboard\":[[{\"text\":\"❌ إلغاء\",\"callback_data\":\"u_cancel_pend\"}]]}");
         tg_answer_callback_sync(cb_id, NULL);
         return true;
     }
@@ -3002,72 +3304,6 @@ static bool handle_callback_user(const char *cb_id, const char *chat_id, int64_t
             }
             return true;
         }
-    }
-    if (strncmp(data, "u_dev:", 6) == 0) {
-        send_user_dev_alloc_menu(chat_id, msg_id, data + 6);
-        tg_answer_callback_sync(cb_id, NULL);
-        return true;
-    }
-    if (strncmp(data, "u_pinp:", 7) == 0) {
-        pend_set(chat_id, PEND_USER_DEV_QUOTA, data + 7);
-        send_prompt_msg(chat_id, msg_id, "✏️ أرسل الآن إجمالي الباقة الجديدة لهذا الجهاز بالجيجابايت (مثال: <code>45</code>):");
-        tg_answer_callback_sync(cb_id, NULL);
-        return true;
-    }
-    if (strncmp(data, "u_adj:", 6) == 0) {
-        char mac[24] = {0};
-        int delta = 0;
-        const char *tail = NULL;
-        if (parse_mac_tail(data + 6, 1, mac, sizeof(mac), &tail) && sscanf(tail, "%d", &delta) == 1) {
-            uint64_t cur_q = 0;
-            pthread_mutex_lock(&g_lock);
-            int idx = meter_find_by_mac(mac);
-            if (idx >= 0) cur_q = g_devices[idx].quota_bytes;
-            pthread_mutex_unlock(&g_lock);
-
-            uint64_t unit = (g_config.gb_standard == 1000) ? 1000000000ULL : 1073741824ULL;
-            int64_t new_q = (int64_t)cur_q + (int64_t)delta * (int64_t)unit;
-            if (new_q < 0) new_q = 0;
-            char err[160] = {0};
-            if (meter_user_redistribute_quota(chat_id, mac, (uint64_t)new_q, err, sizeof(err))) {
-                meter_save_all();
-                meter_write_ram_json();
-                tg_answer_callback_sync(cb_id, "✅ تم تحديث باقة الجهاز");
-                send_user_dev_alloc_menu(chat_id, msg_id, mac);
-            } else {
-                tg_answer_callback_sync(cb_id, err[0] ? err : "تعذر التعديل");
-            }
-            return true;
-        }
-    }
-    if (strncmp(data, "u_take:", 7) == 0) {
-        const char *mac = data + 7;
-        uint64_t user_limit = 0, other_sum = 0;
-        bool ok_dev = false;
-        pthread_mutex_lock(&g_lock);
-        int qidx = meter_find_tg_user_quota(chat_id);
-        if (qidx >= 0) user_limit = g_tg_quotas[qidx].total_quota_bytes;
-        for (int i = 0; i < g_device_count; i++) {
-            if (strcmp(g_devices[i].tg_chat_id, chat_id) == 0) {
-                if (strcmp(g_devices[i].mac, mac) == 0) ok_dev = true;
-                else other_sum += g_devices[i].quota_bytes;
-            }
-        }
-        pthread_mutex_unlock(&g_lock);
-        if (ok_dev && user_limit > other_sum) {
-            char err[160] = {0};
-            if (meter_user_redistribute_quota(chat_id, mac, user_limit - other_sum, err, sizeof(err))) {
-                meter_save_all();
-                meter_write_ram_json();
-                tg_answer_callback_sync(cb_id, "✅ تم تخصيص كل المتاح للجهاز");
-                send_user_dev_alloc_menu(chat_id, msg_id, mac);
-            } else {
-                tg_answer_callback_sync(cb_id, err[0] ? err : "تعذر التعديل");
-            }
-        } else {
-            tg_answer_callback_sync(cb_id, "لا توجد جيجات غير موزعة متاحة");
-        }
-        return true;
     }
     return false;
 }
@@ -3150,7 +3386,6 @@ static void handle_pending_input(const char *chat_id, pend_kind_t kind, const ch
         meter_set_device_telegram(mac, cid);
         meter_save_all();
         meter_write_ram_json();
-        notify_admin_if_user_overage(chat_id, mac);
         send_admin_device_control(chat_id, 0, mac);
     } else if (kind == PEND_DEV_SPD) {
         double dl_m = 0, ul_m = -1;
@@ -3231,25 +3466,32 @@ static void handle_pending_input(const char *chat_id, pend_kind_t kind, const ch
         meter_save_all();
         meter_write_ram_json();
         send_admin_tg_user_detail(chat_id, 0, mac);
-    } else if (kind == PEND_USER_DEV_QUOTA) {
-        double gb = atof(s);
-        if (gb < 0) {
-            telegram_send_message(chat_id, "⚠️ أرسل رقماً صحيحاً بالجيجابايت (مثال: <code>45</code>).", TG_USER_KEYBOARD);
+    } else if (kind == PEND_USER_REQ_GB) {
+        char *endp = NULL;
+        double gb = strtod(s, &endp);
+        if (endp == s || gb <= 0.0 || gb > 10000.0) {
+            pend_set(chat_id, PEND_USER_REQ_GB, "");
+            telegram_send_message(chat_id, "⚠️ أرسل رقماً صحيحاً بالجيجابايت (مثال: <code>15</code> أو <code>25</code>).", TG_USER_KEYBOARD);
+            return;
+        }
+        submit_user_extra_gb_request(chat_id, gb, 0);
+    } else if (kind == PEND_ADMIN_QREQ_EDIT) {
+        char *endp = NULL;
+        double gb = strtod(s, &endp);
+        if (endp == s || gb < 0.0 || gb > 10000.0) {
+            pend_set(chat_id, PEND_ADMIN_QREQ_EDIT, mac);
+            telegram_send_message(chat_id, "⚠️ أرسل رقماً صحيحاً بالجيجابايت لإضافته للمستخدم (مثال: <code>15</code>، أو <code>0</code> لرفض الطلب):", NULL);
+            return;
+        }
+        uint32_t req_id = (uint32_t)strtoul(mac, NULL, 10);
+        tg_quota_req_t rq;
+        if (!qreq_pop(req_id, &rq)) {
+            telegram_send_message(chat_id, "ℹ️ تم التعامل مع هذا الطلب مسبقاً أو انتهت صلاحيته.", TG_ADMIN_KEYBOARD);
             return;
         }
         uint64_t unit = (g_config.gb_standard == 1000) ? 1000000000ULL : 1073741824ULL;
-        uint64_t new_q = (uint64_t)(gb * (double)unit);
-        char err[160] = {0};
-        if (meter_user_redistribute_quota(chat_id, mac, new_q, err, sizeof(err))) {
-            meter_save_all();
-            meter_write_ram_json();
-            telegram_send_message(chat_id, "✅ تم تعديل باقة الجهاز بنجاح.", TG_USER_KEYBOARD);
-            send_user_dev_alloc_menu(chat_id, 0, mac);
-        } else {
-            char emsg[220];
-            snprintf(emsg, sizeof(emsg), "⚠️ %s", err[0] ? err : "تعذر تعديل الباقة");
-            telegram_send_message(chat_id, emsg, TG_USER_KEYBOARD);
-        }
+        uint64_t add_b = (gb > 0.0) ? (uint64_t)(gb * (double)unit + 0.5) : 0;
+        apply_admin_qreq_decision(chat_id, 0, &rq, add_b, true);
     } else if (kind == PEND_USER_VIP_MIN) {
         int mins = atoi(s);
         if (mins <= 0 || mins > 1440) {
@@ -3400,20 +3642,21 @@ static void handle_command(const char *chat_id, const char *text) {
 
     /* Normal non-admin user view (strictly limited to own linked device(s)) */
     if (!is_adm) {
-        if (!is_nav_or_cmd(text, cmd) && !strstr(text, "توزيع") && !strstr(text, "استهلاك") && !strstr(text, "VIP") &&
+        if (!is_nav_or_cmd(text, cmd) && !strstr(text, "طلب جيجات") && !strstr(text, "جيجات إضافي") &&
+            !strstr(text, "جيجات اضافي") && !strstr(text, "استهلاك") && !strstr(text, "VIP") &&
             !strstr(text, "سرع") && !strstr(text, "الصلاة") && !strstr(text, "صلاه") && !strstr(text, "مساعدة")) {
             pend_kind_t pkind = PEND_NONE;
             char pmac[32] = {0};
             if (pend_pop(chat_id, &pkind, pmac, sizeof(pmac)) &&
-                (pkind == PEND_USER_DEV_QUOTA || pkind == PEND_USER_VIP_MIN)) {
+                (pkind == PEND_USER_REQ_GB || pkind == PEND_USER_VIP_MIN)) {
                 handle_pending_input(chat_id, pkind, pmac, text);
                 return;
             }
         } else {
             pend_clear(chat_id);
         }
-        if (strstr(text, "توزيع") || strcmp(cmd, "/alloc") == 0) {
-            send_user_alloc_menu(chat_id, 0);
+        if (strstr(text, "طلب جيجات") || strstr(text, "جيجات إضافي") || strstr(text, "جيجات اضافي") || strcmp(cmd, "/request") == 0) {
+            send_user_extra_gb_menu(chat_id, 0);
         } else if (strstr(text, "VIP") || strstr(text, "vip") || strcmp(cmd, "/vip") == 0) {
             send_user_vip_menu(chat_id, 0);
         } else if (strstr(text, "استهلاك") || strstr(text, "سرع") || strcmp(cmd, "/quota") == 0 || strcmp(cmd, "/speed") == 0) {
@@ -3425,11 +3668,11 @@ static void handle_command(const char *chat_id, const char *text) {
             snprintf(msg, sizeof(msg), "🆔 معرف التليجرام الخاص بك:\n<code>%s</code>", chat_id);
             telegram_send_message(chat_id, msg, TG_USER_KEYBOARD);
         } else {
-            char msg[384];
+            char msg[420];
             snprintf(msg, sizeof(msg),
                      "👋 <b>أهلاً بك في متابعة الباقة</b>\n"
                      "🆔 معرفك: <code>%s</code>\n\n"
-                     "استخدم الأزرار بالأسفل لعرض استهلاك وسرعة أجهزتك المربوطة، وستصلك تنبيهات تلقائية عند الاقتراب من حد الباقة.",
+                     "استخدم الأزرار بالأسفل لعرض استهلاك أجهزتك المربوطة، أو طلب جيجات إضافية من المشرف في أي وقت.",
                      chat_id);
             telegram_send_message(chat_id, msg, TG_USER_KEYBOARD);
         }
@@ -3438,7 +3681,7 @@ static void handle_command(const char *chat_id, const char *text) {
 
     if (!is_nav_or_cmd(text, cmd)) {
         pend_kind_t pkind = PEND_NONE;
-        char pmac[24] = {0};
+        char pmac[32] = {0};
         if (pend_pop(chat_id, &pkind, pmac, sizeof(pmac))) {
             handle_pending_input(chat_id, pkind, pmac, text);
             return;
@@ -3779,9 +4022,47 @@ static bool handle_callback_admin(const char *cb_id, const char *chat_id, int64_
                 meter_add_device_quota(mac, (int64_t)gb * (int64_t)unit);
             }
             meter_write_ram_json();
-            notify_admin_if_user_overage(chat_id, mac);
             send_admin_device_control(chat_id, msg_id, mac);
         }
+    } else if (strncmp(data, "qreq_ok:", 8) == 0) {
+        uint32_t req_id = (uint32_t)strtoul(data + 8, NULL, 10);
+        tg_quota_req_t rq;
+        if (!qreq_pop(req_id, &rq)) {
+            tg_answer_callback_sync(cb_id, "ℹ️ تم التعامل مع هذا الطلب مسبقاً");
+            return true;
+        }
+        tg_answer_callback_sync(cb_id, "✅ تمت الموافقة وإضافة الجيجات");
+        apply_admin_qreq_decision(chat_id, msg_id, &rq, rq.req_bytes, false);
+        return true;
+    } else if (strncmp(data, "qreq_no:", 8) == 0) {
+        uint32_t req_id = (uint32_t)strtoul(data + 8, NULL, 10);
+        tg_quota_req_t rq;
+        if (!qreq_pop(req_id, &rq)) {
+            tg_answer_callback_sync(cb_id, "ℹ️ تم التعامل مع هذا الطلب مسبقاً");
+            return true;
+        }
+        tg_answer_callback_sync(cb_id, "❌ تم رفض الطلب");
+        apply_admin_qreq_decision(chat_id, msg_id, &rq, 0, false);
+        return true;
+    } else if (strncmp(data, "qreq_ed:", 8) == 0) {
+        uint32_t req_id = (uint32_t)strtoul(data + 8, NULL, 10);
+        tg_quota_req_t rq;
+        if (!qreq_peek(req_id, &rq)) {
+            tg_answer_callback_sync(cb_id, "ℹ️ تم التعامل مع هذا الطلب مسبقاً");
+            return true;
+        }
+        pend_set(chat_id, PEND_ADMIN_QREQ_EDIT, data + 8);
+        char req_s[32], uname[96], pmsg[512];
+        fmt_bytes(rq.req_bytes, req_s, sizeof(req_s));
+        html_escape(rq.user_label[0] ? rq.user_label : rq.user_chat_id, uname, sizeof(uname));
+        snprintf(pmsg, sizeof(pmsg),
+                 "✏️ <b>تعديل كمية الجيجات الإضافية للمستخدم: %s</b>\n"
+                 "الكمية المطلوبة كانت: <b>%s</b>\n\n"
+                 "أرسل الآن عدد الجيجات (GB) التي تريد إضافتها لباقته (مثال: <code>10</code>، أو <code>0</code> لرفض الطلب):",
+                 uname, req_s);
+        send_prompt_msg(chat_id, msg_id, pmsg);
+        tg_answer_callback_sync(cb_id, NULL);
+        return true;
     } else if (strcmp(data, "adm_unassigned") == 0) {
         send_admin_unassigned_menu(chat_id, msg_id);
     } else if (strcmp(data, "una_tog") == 0) {

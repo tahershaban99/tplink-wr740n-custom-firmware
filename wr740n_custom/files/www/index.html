@@ -708,7 +708,7 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
           </div>
           <div style="overflow-x:auto;margin-top:8px">
             <table style="width:100%;font-size:12px">
-              <thead><tr><th>المستخدم</th><th>المعرف</th><th>الباقة الكلية</th><th>الاستهلاك الكلي</th><th>الموزع (الأجهزة)</th><th>إجراء</th></tr></thead>
+              <thead><tr><th>المستخدم</th><th>المعرف</th><th>الباقة الكلية</th><th>الاستهلاك الكلي</th><th>المتبقي (الأجهزة)</th><th>إجراء</th></tr></thead>
               <tbody id="uqTbody"><tr><td colspan="6" style="color:var(--muted);text-align:center">لا يوجد مستخدمون مضافون</td></tr></tbody>
             </table>
           </div>
@@ -1561,7 +1561,15 @@ function devSpdHtml(d){
   return { txtD:fmtBps(d.cur_down_bps), txtU:fmtBps(d.cur_up_bps), wD:pd.toFixed(1)+'%', wU:pu.toFixed(1)+'%' };
 }
 function devQuotaStats(d){
-  const dn=d.down_bytes||0, up=d.up_bytes||0, u=dn+up, qb=d.quota_bytes||0, pct=qb>0?Math.min(100,(u*100)/qb):0;
+  const dn=d.down_bytes||0, up=d.up_bytes||0, u=dn+up, linked=!!(d.tg_chat_id);
+  if(linked){
+    return {
+      usedTxt:fmtBytes(u), showBar:false, w:'0%', cls:'ok',
+      pctTxt:'👤 ضمن باقة المستخدم',
+      splitTxt:`↓${fmtBytes(dn)} • ↑${fmtBytes(up)}`
+    };
+  }
+  const qb=d.quota_bytes||0, pct=qb>0?Math.min(100,(u*100)/qb):0;
   return {
     usedTxt:fmtBytes(u), showBar:qb>0, w:pct.toFixed(1)+'%',
     cls:pct>=95?'err':pct>=75?'warn':'ok',
@@ -1618,21 +1626,22 @@ function userGroupStats(cid){
   const u=cid?uq.find(x=>x.chat_id===cid):null;
   const uDevs=devs.filter(d=>(d.tg_chat_id||'')===cid);
   const used=uDevs.reduce((a,d)=>a+(d.up_bytes||0)+(d.down_bytes||0),0);
-  const alloc=uDevs.reduce((a,d)=>a+(d.quota_bytes||0),0);
   const lim=u?(u.total_quota_bytes||0):0;
-  const over=(lim>0&&alloc>lim);
+  const rem=lim>used?(lim-used):0;
+  const exhausted=(lim>0&&used>=lim);
   const lbl=cid?(u&&u.label?u.label:'مستخدم'):'أجهزة بدون معرف تليجرام';
-  return {cid,lbl,lim,used,alloc,over,cnt:uDevs.length};
+  return {cid,lbl,lim,used,rem,exhausted,cnt:uDevs.length};
 }
 function ugHeaderHtml(cid){
   const g=userGroupStats(cid);
   if(!cid) return `<div class="ug-bar"><span class="ug-name">👤 ${g.lbl}</span><span class="ug-chip"><small>الأجهزة:</small> <b>${g.cnt}</b></span><span class="ug-chip"><small>📊 الاستهلاك الكلي:</small> <b class="num">${fmtBytes(g.used)}</b></span></div>`;
   const limTxt=g.lim>0?fmtBytes(g.lim):'مفتوحة ♾️';
-  return `<div class="ug-bar"><span class="ug-name">👤 ${esc(g.lbl)}</span><span class="ug-chip"><small>🆔 المعرف:</small> <code class="code">${esc(cid)}</code></span><span class="ug-chip"><small>📦 الباقة الكلية:</small> <b class="num">${limTxt}</b></span><span class="ug-chip"><small>📊 الاستهلاك الكلي:</small> <b class="num">${fmtBytes(g.used)}</b></span><span class="ug-chip"><small>⚖️ الموزع:</small> <b class="num">${fmtBytes(g.alloc)}</b></span>${g.over?'<span class="badge err">⚠️ متجاوز</span>':''}</div>`;
+  const remTxt=g.lim>0?fmtBytes(g.rem):'∞';
+  return `<div class="ug-bar"><span class="ug-name">👤 ${esc(g.lbl)}</span><span class="ug-chip"><small>🆔 المعرف:</small> <code class="code">${esc(cid)}</code></span><span class="ug-chip"><small>📦 الباقة المشتركة:</small> <b class="num">${limTxt}</b></span><span class="ug-chip"><small>📊 المستهلك:</small> <b class="num">${fmtBytes(g.used)}</b></span><span class="ug-chip"><small>💾 المتبقي:</small> <b class="num">${remTxt}</b></span>${g.exhausted?'<span class="badge err">⛔ الباقة منتهية</span>':''}</div>`;
 }
 function renderListInto(wrap,list,emptyMsg,isTbl,force,grouped){
-  const key=list.map(d=>d.mac+(grouped?'@'+(d.tg_chat_id||''):'')+(openPin[d.mac]?'+':'')).join('|');
-  const setKey=list.map(d=>d.mac+(grouped?'@'+(d.tg_chat_id||''):'')+(openPin[d.mac]?'+':'')).sort().join('|');
+  const key=list.map(d=>d.mac+'@'+(d.tg_chat_id||'')+(openPin[d.mac]?'+':'')).join('|');
+  const setKey=list.map(d=>d.mac+'@'+(d.tg_chat_id||'')+(openPin[d.mac]?'+':'')).sort().join('|');
   const actEl=document.activeElement;
   const editing=!!(actEl&&actEl.tagName==='INPUT'&&wrap.contains(actEl));
   if(!force&&(wrap.dataset.key===key||(editing&&wrap.dataset.setKey===setKey))){
@@ -1662,7 +1671,7 @@ function renderListInto(wrap,list,emptyMsg,isTbl,force,grouped){
         </td>
         <td class="spd-cell"><div class="spd-pills"><div class="spd-p dn"><span>↓ تنزيل</span><b class="num" data-role="spd-d">${sp.txtD}</b></div><div class="spd-p up"><span>↑ رفع</span><b class="num" data-role="spd-u">${sp.txtU}</b></div></div></td>
         <td class="q-cell">
-          <div class="q-top"><span style="color:var(--warn);font-weight:700" data-role="q-used">المستهلك: ${qs.usedTxt}</span><input class="${cls('quota','tinp')}" data-f="quota" type="number" step="0.1" min="0" value="${esc(v.quota)}" style="width:56px;text-align:center" title="الكوتة بالجيجابايت (0 = مفتوح)" oninput="onDevInp('${d.mac}','quota',this)" onkeydown="onDevKey(event,'${d.mac}')"><span style="font-size:10px;color:var(--muted)">GB</span></div>
+          <div class="q-top"><span style="color:var(--warn);font-weight:700" data-role="q-used">المستهلك: ${qs.usedTxt}</span>${d.tg_chat_id?'':`<input class="${cls('quota','tinp')}" data-f="quota" type="number" step="0.1" min="0" value="${esc(v.quota)}" style="width:56px;text-align:center" title="الكوتة بالجيجابايت (0 = مفتوح)" oninput="onDevInp('${d.mac}','quota',this)" onkeydown="onDevKey(event,'${d.mac}')"><span style="font-size:10px;color:var(--muted)">GB</span>`}</div>
           <div class="bar ${qs.cls} ${qs.showBar?'':'hide'}" data-role="q-bar" style="height:5px;margin-top:4px"><i style="width:${qs.w}"></i></div>
           <div class="q-sub"><span data-role="q-pct" style="font-weight:700;color:var(--ok)">${qs.pctTxt}</span><span data-role="q-split">${qs.splitTxt}</span></div>
         </td>
@@ -1700,7 +1709,7 @@ function renderListInto(wrap,list,emptyMsg,isTbl,force,grouped){
         </div>
         <div class="kv-list">
           <div class="kv"><small>السرعة اللحظية</small><div style="display:flex;flex-direction:column;gap:2px;margin-top:2px"><div class="num" style="color:var(--ok);font-weight:700" data-role="spd-d">↓ ${sp.txtD}</div><div class="num" style="font-size:10.5px;color:var(--muted)" data-role="spd-u">↑ ${sp.txtU}</div></div></div>
-          <div class="kv"><small data-role="q-used">المستهلك: ${qs.usedTxt}</small><div style="display:flex;gap:4px;align-items:center;margin-top:2px"><input class="${cls('quota')}" data-f="quota" type="number" step="0.1" min="0" value="${esc(v.quota)}" style="width:58px" oninput="onDevInp('${d.mac}','quota',this)" onkeydown="onDevKey(event,'${d.mac}')"><span style="font-size:10.5px;color:var(--muted)">GB</span></div></div>
+          <div class="kv"><small data-role="q-used">المستهلك: ${qs.usedTxt}</small>${d.tg_chat_id?`<div style="font-size:10.5px;color:var(--ok);font-weight:700;margin-top:4px">👤 ضمن باقة المستخدم</div>`:`<div style="display:flex;gap:4px;align-items:center;margin-top:2px"><input class="${cls('quota')}" data-f="quota" type="number" step="0.1" min="0" value="${esc(v.quota)}" style="width:58px" oninput="onDevInp('${d.mac}','quota',this)" onkeydown="onDevKey(event,'${d.mac}')"><span style="font-size:10.5px;color:var(--muted)">GB</span></div>`}</div>
         </div>
         <div>
           <div class="bar ${qs.cls} ${qs.showBar?'':'hide'}" data-role="q-bar"><i style="width:${qs.w}"></i></div>
@@ -1760,8 +1769,9 @@ function renderDevices(force){
 
 async function saveRow(mac){
   const d=S.devices.find(x=>x.mac===mac);if(!d)return;
-  const v=devVals(d), df=dirtyMap[mac]||{};
-  const body={mac,name:String(v.name).trim(),quota_bytes:Math.round((parseFloat(v.quota)||0)*gbUnit()),bound_ip:String(v.ip).trim(),tg_chat_id:String(v.tg).trim()};
+  const v=devVals(d), df=dirtyMap[mac]||{}, tgTrim=String(v.tg).trim();
+  const body={mac,name:String(v.name).trim(),bound_ip:String(v.ip).trim(),tg_chat_id:tgTrim};
+  if(!tgTrim) body.quota_bytes=Math.round((parseFloat(v.quota)||0)*gbUnit());
   if(df.capD!==undefined) body.cap_down_kbps=Math.round((parseFloat(v.capD)||0)*1000);
   if(df.capU!==undefined) body.cap_up_kbps=Math.round((parseFloat(v.capU)||0)*1000);
   const r=await api('device_save',body);
@@ -1769,7 +1779,6 @@ async function saveRow(mac){
   delete dirtyMap[mac];
   document.querySelectorAll('[data-mac="'+mac+'"] .dirty').forEach(e=>e.classList.remove('dirty'));
   toast('تم حفظ بيانات الجهاز');await poll();
-  checkUserOverageToast(body.tg_chat_id);
 }
 async function addGb(mac,gb){
   const r=await api('device_add_quota',{mac,add_bytes:Math.round(gb*gbUnit())});
@@ -1778,8 +1787,6 @@ async function addGb(mac,gb){
   const qi=document.querySelector(`[data-mac="${mac}"] [data-f="quota"]`);
   if(qi&&document.activeElement===qi)qi.blur();
   toast('تمت إضافة '+gb+' GB');await poll();
-  const d=S.devices.find(x=>x.mac===mac);
-  if(d&&d.tg_chat_id) checkUserOverageToast(d.tg_chat_id);
 }
 async function togBlk(mac,blk){const r=await api('device_block',{mac,blocked:blk});if(!r||!r.ok){toast((r&&(r.msg||r.error))||'تعذر تنفيذ الحظر');return;}toast(blk?'تم الحظر':'تم فك الحظر');await poll();}
 async function togVip(mac,vip){const r=await api('device_gaming',{mac,gaming_mode:vip});if(!r||!r.ok){toast((r&&(r.msg||r.error))||'تعذر تغيير VIP');return;}toast(vip?'تم تفعيل VIP':'تم إلغاء VIP');await poll();}
@@ -1816,20 +1823,11 @@ async function syncIspNow(){
   $('ispSyncGb').value='';
   toast(r.msg||'تمت المطابقة بنجاح');await poll();
 }
-function checkUserOverageToast(cid){
-  if(!cid||!S||!S.tg_user_quotas)return;
-  const u=S.tg_user_quotas.find(x=>x.chat_id===cid);
-  if(!u||!u.total_quota_bytes)return;
-  const sum=(S.devices||[]).filter(d=>d.tg_chat_id===cid).reduce((a,d)=>a+(d.quota_bytes||0),0);
-  if(sum>u.total_quota_bytes){
-    toast('⚠️ تحذير: مجموع باقات أجهزة '+(u.label||cid)+' ('+fmtBytes(sum)+') تجاوز الحد الكلي ('+fmtBytes(u.total_quota_bytes)+')!');
-  }
-}
 function renderTgUserQuotas(){
   const tb=$('uqTbody'), wb=$('uqWarnBanner');
   if(!tb||!S)return;
   const list=S.tg_user_quotas||[], devs=S.devices||[];
-  const warns=[];
+  const exhaustedUsers=[];
   if(!list.length){
     tb.innerHTML='<tr><td colspan="6" style="color:var(--muted);text-align:center">لا يوجد مستخدمون مضافون</td></tr>';
     if(wb)wb.classList.add('hide');
@@ -1837,17 +1835,17 @@ function renderTgUserQuotas(){
   }
   tb.innerHTML=list.map(u=>{
     const uDevs=devs.filter(d=>d.tg_chat_id===u.chat_id);
-    const sum=uDevs.reduce((a,d)=>a+(d.quota_bytes||0),0);
     const usedSum=uDevs.reduce((a,d)=>a+(d.up_bytes||0)+(d.down_bytes||0),0);
     const lim=u.total_quota_bytes||0;
-    const over=(lim>0&&sum>lim);
-    if(over) warns.push((u.label||u.chat_id)+' ('+fmtBytes(sum)+' / '+fmtBytes(lim)+')');
-    const limTxt=lim>0?fmtBytes(lim):'مفتوحة';
-    const sumTxt=fmtBytes(sum)+' ('+uDevs.length+')'+(over?' <span class="badge err" style="font-size:10px">⚠️ متجاوز</span>':'');
-    return `<tr><td><b>${esc(u.label||'-')}</b></td><td><code>${esc(u.chat_id)}</code></td><td>${limTxt}</td><td><b>${fmtBytes(usedSum)}</b></td><td>${sumTxt}</td><td><button class="btn sm" onclick="editTgUserQuota('${esc(u.chat_id)}','${esc(u.label||'')}',${(lim/gbUnit()).toFixed(2)})">✏️</button> <button class="btn sm err" onclick="delTgUserQuota('${esc(u.chat_id)}')">🗑️</button></td></tr>`;
+    const rem=lim>usedSum?(lim-usedSum):0;
+    const exhausted=(lim>0&&usedSum>=lim);
+    if(exhausted) exhaustedUsers.push((u.label||u.chat_id)+' ('+fmtBytes(usedSum)+' / '+fmtBytes(lim)+')');
+    const limTxt=lim>0?fmtBytes(lim):'مفتوحة ♾️';
+    const remTxt=(lim>0?fmtBytes(rem):'∞')+' ('+uDevs.length+' جهاز)'+(exhausted?' <span class="badge err" style="font-size:10px">⛔ منتهية</span>':'');
+    return `<tr><td><b>${esc(u.label||'-')}</b></td><td><code>${esc(u.chat_id)}</code></td><td>${limTxt}</td><td><b>${fmtBytes(usedSum)}</b></td><td>${remTxt}</td><td><button class="btn sm" onclick="editTgUserQuota('${esc(u.chat_id)}','${esc(u.label||'')}',${(lim/gbUnit()).toFixed(2)})">✏️</button> <button class="btn sm err" onclick="delTgUserQuota('${esc(u.chat_id)}')">🗑️</button></td></tr>`;
   }).join('');
   if(wb){
-    if(warns.length){wb.innerHTML='⚠️ <b>تنبيه تجاوز باقة المستخدم:</b> '+warns.join(' • ');wb.classList.remove('hide');}
+    if(exhaustedUsers.length){wb.innerHTML='⛔ <b>مستخدمون انتهت باقتهم المشتركة:</b> '+exhaustedUsers.join(' • ');wb.classList.remove('hide');}
     else wb.classList.add('hide');
   }
 }
@@ -1859,7 +1857,7 @@ async function saveTgUserQuota(){
   const r=await api('tg_user_quota_save',{chat_id,label,total_quota_bytes});
   if(!r||!r.ok){toast((r&&(r.msg||r.error))||'فشل حفظ باقة المستخدم');return;}
   $('uqChatId').value='';$('uqLabel').value='';$('uqGb').value='0';
-  toast('تم حفظ باقة المستخدم');await poll();checkUserOverageToast(chat_id);
+  toast('تم حفظ باقة المستخدم المشتركة');await poll();
 }
 async function delTgUserQuota(cid){
   if(!confirm('حذف باقة هذا المستخدم؟'))return;

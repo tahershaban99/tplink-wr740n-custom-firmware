@@ -455,6 +455,75 @@ int main(void) {
         pthread_mutex_unlock(&s_tg_tx_lock);
     }
 
+    /* TEST 6: User Extra-GB Request + Admin Approve / Edit / Reject + Shared User Alerts */
+    printf("[TEST] User extra-GB request, admin approve/edit/reject & shared user alerts...\n");
+    {
+        setup_state();
+        unlink(MOCK_LOG);
+        const uint64_t GB = 1073741824ULL;
+        snprintf(g_config.tg_thresholds, sizeof(g_config.tg_thresholds), "50,75,90,95,100");
+        assert(meter_set_tg_user_quota("999888777", "أحمد المشترك", 100 * GB));
+        assert(meter_set_device_telegram("AA:BB:CC:DD:EE:01", "999888777"));
+        assert(meter_set_device_telegram("AA:BB:CC:DD:EE:02", "999888777"));
+        g_devices[0].down_bytes = 60 * GB;
+        g_devices[1].down_bytes = 40 * GB;
+        meter_tick(1.0);
+        assert(g_devices[0].blocked && g_devices[0].auto_blocked);
+        assert(g_devices[1].blocked && g_devices[1].auto_blocked);
+
+        /* User views consumption & taps "➕ طلب جيجات إضافية", then types "25" */
+        handle_command("999888777", "📊 استهلاكي");
+        handle_command("999888777", "➕ طلب جيجات إضافية");
+        uint32_t next_id = s_qreq_seq;
+        handle_command("999888777", "25");
+
+        /* Admin approves request #next_id */
+        char cb_ok[32];
+        snprintf(cb_ok, sizeof(cb_ok), "qreq_ok:%u", (unsigned)next_id);
+        handle_callback("cb_qok", "6627478378", 801, cb_ok);
+        assert(g_tg_quotas[0].total_quota_bytes == 125 * GB);
+        assert(!g_devices[0].blocked && !g_devices[1].blocked);
+
+        /* Second click on same request must be rejected cleanly (no double-add) */
+        handle_callback("cb_qok_dup", "6627478378", 801, cb_ok);
+        assert(g_tg_quotas[0].total_quota_bytes == 125 * GB);
+
+        /* User sends quick-button request (+20 GB), Admin edits amount to 15 GB */
+        uint32_t id2 = s_qreq_seq;
+        handle_callback("cb_ureq20", "999888777", 802, "ureq_q:20");
+        char cb_ed[32];
+        snprintf(cb_ed, sizeof(cb_ed), "qreq_ed:%u", (unsigned)id2);
+        handle_callback("cb_qed", "6627478378", 803, cb_ed);
+        handle_command("6627478378", "15");
+        assert(g_tg_quotas[0].total_quota_bytes == 140 * GB);
+
+        /* User sends third request, Admin rejects */
+        uint32_t id3 = s_qreq_seq;
+        handle_callback("cb_ureq10", "999888777", 804, "ureq_q:10");
+        char cb_no[32];
+        snprintf(cb_no, sizeof(cb_no), "qreq_no:%u", (unsigned)id3);
+        handle_callback("cb_qno", "6627478378", 805, cb_no);
+        assert(g_tg_quotas[0].total_quota_bytes == 140 * GB);
+
+        /* Shared user alerts fire (100/140 = 71% -> 50% fires), linked device alerts do NOT fire */
+        g_tg_quotas[0].alert_flags = 0;
+        g_devices[0].alert_flags = 0;
+        telegram_check_alerts();
+        assert((g_tg_quotas[0].alert_flags & 0x01) != 0);
+        assert(g_devices[0].alert_flags == 0);
+
+        /* Admin views user detail & linked device control */
+        handle_callback("cb_tgu", "6627478378", 806, "adm_tgu:999888777");
+        handle_callback("cb_mdev_lnk", "6627478378", 807, "mdev:AA:BB:CC:DD:EE:01");
+
+        char *qlog = read_mock_log();
+        assert(strstr(qlog, "Invalid reply_markup JSON") == NULL);
+        assert(strstr(qlog, "BUTTON_DATA_INVALID") == NULL);
+        assert(strstr(qlog, "Unbalanced") == NULL);
+        assert(strstr(qlog, "Invalid UTF-8") == NULL);
+        free(qlog);
+    }
+
     /* Cleanup mock artifacts */
     char rm_cmd[256];
     snprintf(rm_cmd, sizeof(rm_cmd), "rm -rf %s %s %s", MOCK_DIR, MOCK_LOG, MOCK_400_FLAG);
