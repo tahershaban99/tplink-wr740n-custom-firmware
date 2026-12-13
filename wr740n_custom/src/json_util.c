@@ -189,6 +189,18 @@ bool json_get_u64(const char *json, const char *key, uint64_t *out) {
     return true;
 }
 
+bool json_get_double(const char *json, const char *key, double *out) {
+    const char *v = find_json_key(json, key);
+    if (!v) return false;
+    if (*v == '"') v++;
+    if (!isdigit((unsigned char)*v) && *v != '-' && *v != '+' && *v != '.') return false;
+    char *end = NULL;
+    double val = strtod(v, &end);
+    if (end == v) return false;
+    if (out) *out = val;
+    return true;
+}
+
 bool json_get_bool(const char *json, const char *key, bool *out) {
     const char *v = find_json_key(json, key);
     if (!v) return false;

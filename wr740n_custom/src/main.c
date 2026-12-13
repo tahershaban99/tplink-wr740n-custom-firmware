@@ -388,10 +388,11 @@ static void process_ctrl_json(const char *req, char *resp, size_t resp_sz) {
         char es[256];
         json_escape(err, es, sizeof(es));
         snprintf(resp, resp_sz, "{\"ok\":%s,\"msg\":\"%s\"}",
-                 ok ? "true" : "false", ok ? "تم تحديث مواقيت الصلاة" : es);
+                 ok ? "true" : "false", ok ? "تم تحديث مواقيت الصلاة من الإنترنت ✓" : es);
     } else if (strcmp(action, "fazakkir_autolocate") == 0) {
         char city[48] = {0}, country[48] = {0}, err[128] = {0};
-        bool ok = fazakkir_autolocate(city, sizeof(city), country, sizeof(country), err, sizeof(err));
+        double lat = 0.0, lon = 0.0;
+        bool ok = fazakkir_autolocate(city, sizeof(city), country, sizeof(country), &lat, &lon, err, sizeof(err));
         if (ok) {
             char dummy[128];
             fazakkir_refresh_prayers(dummy, sizeof(dummy));
@@ -400,8 +401,8 @@ static void process_ctrl_json(const char *req, char *resp, size_t resp_sz) {
         json_escape(city, ec, sizeof(ec));
         json_escape(country, eco, sizeof(eco));
         json_escape(err, eerr, sizeof(eerr));
-        snprintf(resp, resp_sz, "{\"ok\":%s,\"city\":\"%s\",\"country\":\"%s\",\"msg\":\"%s\"}",
-                 ok ? "true" : "false", ec, eco, ok ? "تم تحديد الموقع وتحديث المواقيت" : eerr);
+        snprintf(resp, resp_sz, "{\"ok\":%s,\"city\":\"%s\",\"country\":\"%s\",\"lat\":%.6f,\"lon\":%.6f,\"msg\":\"%s\"}",
+                 ok ? "true" : "false", ec, eco, lat, lon, ok ? "تم تحديد الموقع من الـ IP وتحديث المواقيت" : eerr);
     } else if (strcmp(action, "fazakkir_fetch_zikr") == 0) {
         char txt[384] = {0}, err[128] = {0};
         bool ok = fazakkir_fetch_zikr(true, txt, sizeof(txt), err, sizeof(err));

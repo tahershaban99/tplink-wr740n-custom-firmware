@@ -12,8 +12,13 @@
 #include "../src/firewall.h"
 #include "../src/fazakkir.h"
 
+static char s_last_tg_msg[1024] = {0};
+static int s_tg_send_cnt = 0;
+
 bool telegram_send_message(const char *chat_id, const char *text, const char *kb) {
-    (void)chat_id; (void)text; (void)kb;
+    (void)chat_id; (void)kb;
+    if (text) snprintf(s_last_tg_msg, sizeof(s_last_tg_msg), "%s", text);
+    s_tg_send_cnt++;
     return true;
 }
 
@@ -110,9 +115,20 @@ static int s_mock_delay_ms = 0;
 static const char *s_mock_arp = NULL;
 static const char *s_mock_iw_assoc = NULL;
 static const char *s_mock_fazakkir_cfg = NULL;
+static const char *s_mock_uclient_resp = NULL;
+static int s_uclient_calls = 0;
+static char s_last_uclient_cmd[512] = {0};
 
 FILE *__wrap_popen(const char *cmd, const char *type) {
     (void)type;
+    if (cmd && strstr(cmd, "uclient-fetch")) {
+        s_uclient_calls++;
+        snprintf(s_last_uclient_cmd, sizeof(s_last_uclient_cmd), "%s", cmd);
+        FILE *f = tmpfile();
+        if (s_mock_uclient_resp) fputs(s_mock_uclient_resp, f);
+        rewind(f);
+        return f;
+    }
     if (cmd && strstr(cmd, "iptables -L RMETER_DL")) {
         if (s_mock_delay_ms > 0) {
             struct timespec ts = {s_mock_delay_ms / 1000, (s_mock_delay_ms % 1000) * 1000000L};
@@ -434,7 +450,7 @@ static void test_fazakkir_empty_arrays_do_not_bleed(void) {
     s_mock_fazakkir_cfg = NULL;
 
     /* Empty prayer_on[] must keep default true, not bleed into azkar_enabled/azkar_auto_fetch false */
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < FAZAKKIR_PRAYER_COUNT; i++) {
         assert(g_fazakkir.prayer_on[i] == true);
         /* Empty prayer_offset[] must stay 0, not bleed into 0, 10, 0, 5, 15 */
         assert(g_fazakkir.prayer_offset[i] == 0);
@@ -481,23 +497,28 @@ static void test_fazakkir_prayer_speed_and_window_reload(void) {
         "}\n";
     fazakkir_init();
 
+    /* Legacy 5-element prayer_offset [0,1,0,0,0] migrates Dhuhr (+1) to FAZAKKIR_IDX_DHUHR (2) */
+    assert(g_fazakkir.prayer_offset[FAZAKKIR_IDX_SUNRISE] == 0);
+    assert(g_fazakkir.prayer_offset[FAZAKKIR_IDX_DHUHR] == 1);
+
     /* Pick current UTC+2 wall time - 2 minutes so fazakkir_reload() (which uses time(NULL)) is inside the 15m window */
     time_t now = time(NULL);
     time_t local_start = now + (time_t)g_config.auto_reboot_tz * 3600 - 120;
     struct tm tm_s;
     gmtime_r(&local_start, &tm_s);
     snprintf(g_fazakkir.prayer_date, sizeof(g_fazakkir.prayer_date), "%04d-%02d-%02d",
-             tm_s.tm_year + 1900, tm_s.tm_mon + 1, tm_s.tm_mday);
-    /* Subtract 1 min because prayer_offset[1] = 1 */
+             (tm_s.tm_year + 1900) % 10000, (tm_s.tm_mon + 1) % 100, tm_s.tm_mday % 100);
+    /* Subtract 1 min because prayer_offset[FAZAKKIR_IDX_DHUHR] = 1 */
     int target_m = tm_s.tm_hour * 60 + tm_s.tm_min - 1;
     if (target_m < 0) target_m += 1440;
-    snprintf(g_fazakkir.prayer_times[1], sizeof(g_fazakkir.prayer_times[1]), "%02d:%02d",
-             target_m / 60, target_m % 60);
+    snprintf(g_fazakkir.prayer_times[FAZAKKIR_IDX_DHUHR],
+             sizeof(g_fazakkir.prayer_times[FAZAKKIR_IDX_DHUHR]), "%02d:%02d",
+             (target_m / 60) % 24, target_m % 60);
 
     /* 1. Must catch prayer even if tick runs 2 minutes into the 15-minute window */
     g_tc_dirty = false;
     fazakkir_tick(now);
-    assert(g_fazakkir.prayer_active_idx == 1);
+    assert(g_fazakkir.prayer_active_idx == FAZAKKIR_IDX_DHUHR);
     assert(g_devices[0].cap_down_kbps == 5);
     assert(g_devices[1].cap_down_kbps == 5);
     assert(g_devices[1].speed_unlocked == false);
@@ -540,7 +561,7 @@ static void test_fazakkir_prayer_speed_and_window_reload(void) {
 
     /* 3. Reloading config during active window must keep restriction active */
     fazakkir_reload();
-    assert(g_fazakkir.prayer_active_idx == 1);
+    assert(g_fazakkir.prayer_active_idx == FAZAKKIR_IDX_DHUHR);
     assert(g_devices[0].cap_down_kbps == 5);
     assert(g_devices[1].cap_down_kbps == 5);
     s_mock_fazakkir_cfg = NULL;
@@ -765,6 +786,184 @@ static void test_tc_rebuild_on_quota_unblock_and_ip_reassignment(void) {
     printf("[PASS] test_tc_rebuild_on_quota_unblock_and_ip_reassignment\n");
 }
 
+static void test_fazakkir_ampm_offset_sunrise_and_sync_recovery(void) {
+    memset(&g_config, 0, sizeof(g_config));
+    g_config.auto_reboot_tz = 2;
+    g_config.tg_enabled = true;
+    snprintf(g_config.tg_token, sizeof(g_config.tg_token), "123:TEST_REDACTED");
+    snprintf(g_config.tg_admin_ids, sizeof(g_config.tg_admin_ids), "999");
+
+    memset(g_devices, 0, sizeof(g_devices));
+    g_device_count = 1;
+    snprintf(g_devices[0].mac, sizeof(g_devices[0].mac), "AA:BB:CC:DD:EE:01");
+    snprintf(g_devices[0].ip, sizeof(g_devices[0].ip), "192.168.1.50");
+    g_devices[0].online = true;
+    g_devices[0].cap_down_kbps = 8000;
+
+    /* 1. Legacy 5-prayer config migrates Maghrib (+1) to FAZAKKIR_IDX_MAGHRIB (4) and sends "(4:52 PM)" */
+    s_mock_fazakkir_cfg =
+        "{\n"
+        "  \"prayer_enabled\": true,\n"
+        "  \"city\": \"Aswan\",\n"
+        "  \"country\": \"Egypt\",\n"
+        "  \"method\": 5,\n"
+        "  \"prayer_action\": 1,\n"
+        "  \"prayer_dur_min\": 15,\n"
+        "  \"prayer_macs\": [\"AA:BB:CC:DD:EE:01\"],\n"
+        "  \"prayer_on\": [true, true, true, true, true],\n"
+        "  \"prayer_offset\": [0, 0, 0, 1, 0]\n"
+        "}\n";
+    fazakkir_init();
+    s_mock_fazakkir_cfg = NULL;
+    assert(g_fazakkir.prayer_offset[FAZAKKIR_IDX_MAGHRIB] == 1);
+    assert(g_fazakkir.prayer_on[FAZAKKIR_IDX_SUNRISE] == true);
+
+    /* 2026-12-13 14:52:00 UTC -> 16:52:00 UTC+2 */
+    time_t t_maghrib = 1797173520;
+    snprintf(g_fazakkir.prayer_date, sizeof(g_fazakkir.prayer_date), "2026-12-13");
+    snprintf(g_fazakkir.prayer_times[FAZAKKIR_IDX_MAGHRIB],
+             sizeof(g_fazakkir.prayer_times[FAZAKKIR_IDX_MAGHRIB]), "16:51");
+
+    s_tg_send_cnt = 0;
+    s_last_tg_msg[0] = '\0';
+    fazakkir_tick(t_maghrib);
+    assert(s_tg_send_cnt == 1);
+    assert(strstr(s_last_tg_msg, "(4:52 PM)") != NULL);
+    assert(strstr(s_last_tg_msg, "(16:51)") == NULL);
+    assert(g_fazakkir.prayer_active_idx == FAZAKKIR_IDX_MAGHRIB);
+    assert(g_devices[0].blocked == true);
+
+    /* End Maghrib restriction */
+    fazakkir_tick(t_maghrib + 16 * 60);
+    assert(g_fazakkir.prayer_active_idx == -1);
+    assert(g_devices[0].blocked == false);
+
+    /* 2. Sunrise (الشروق) notification with -2 offset on 06:44 fires at 6:42 AM and NEVER blocks internet */
+    s_mock_fazakkir_cfg =
+        "{\n"
+        "  \"prayer_enabled\": true,\n"
+        "  \"city\": \"Mit Ghamr\",\n"
+        "  \"country\": \"Egypt\",\n"
+        "  \"gov\": \"Dakahlia\",\n"
+        "  \"area\": \"ميت غمر — الدقهلية\",\n"
+        "  \"use_coords\": true,\n"
+        "  \"lat\": 30.7142,\n"
+        "  \"lon\": 31.2589,\n"
+        "  \"method\": 5,\n"
+        "  \"prayer_action\": 1,\n"
+        "  \"prayer_dur_min\": 15,\n"
+        "  \"prayer_macs\": [\"AA:BB:CC:DD:EE:01\"],\n"
+        "  \"prayer_on\": [true, true, true, true, true, true],\n"
+        "  \"prayer_offset\": [0, -2, 0, 0, 0, 0]\n"
+        "}\n";
+    fazakkir_init();
+    s_mock_fazakkir_cfg = NULL;
+
+    /* 2026-12-13 04:42:00 UTC -> 06:42:00 UTC+2 */
+    time_t t_sunrise = 1797136920;
+    snprintf(g_fazakkir.prayer_date, sizeof(g_fazakkir.prayer_date), "2026-12-13");
+    snprintf(g_fazakkir.prayer_times[FAZAKKIR_IDX_FAJR], 8, "05:09");
+    snprintf(g_fazakkir.prayer_times[FAZAKKIR_IDX_SUNRISE], 8, "06:44");
+    snprintf(g_fazakkir.prayer_times[FAZAKKIR_IDX_DHUHR], 8, "11:49");
+    snprintf(g_fazakkir.prayer_times[FAZAKKIR_IDX_ASR], 8, "14:38");
+    snprintf(g_fazakkir.prayer_times[FAZAKKIR_IDX_MAGHRIB], 8, "16:56");
+    snprintf(g_fazakkir.prayer_times[FAZAKKIR_IDX_ISHA], 8, "18:19");
+
+    s_tg_send_cnt = 0;
+    s_last_tg_msg[0] = '\0';
+    fazakkir_tick(t_sunrise);
+    assert(s_tg_send_cnt == 1);
+    assert(strstr(s_last_tg_msg, "وقت الشروق") != NULL);
+    assert(strstr(s_last_tg_msg, "(6:42 AM)") != NULL);
+    assert(g_fazakkir.prayer_active_idx == -1);
+    assert(g_devices[0].blocked == false);
+
+    /* Verify format_today_prayers and get_next_prayer output 12h AM/PM with offsets and Sunrise */
+    char fmt_buf[1024] = {0};
+    fazakkir_format_today_prayers(fmt_buf, sizeof(fmt_buf));
+    assert(strstr(fmt_buf, "ميت غمر — الدقهلية") != NULL);
+    assert(strstr(fmt_buf, "<b>الشروق:</b> <code>6:42 AM</code>") != NULL);
+    assert(strstr(fmt_buf, "<b>المغرب:</b> <code>4:56 PM</code>") != NULL);
+
+    char np_name[32] = {0}, np_time[16] = {0};
+    int np_rem = -1;
+    assert(fazakkir_get_next_prayer(t_sunrise - 600, np_name, sizeof(np_name), np_time, sizeof(np_time), &np_rem));
+    assert(strcmp(np_name, "الشروق") == 0);
+    assert(strcmp(np_time, "6:42 AM") == 0);
+    assert(np_rem == 10);
+
+    /* 3. Coordinates endpoint + offline fallback recovery (H1 fix) + reload invalidation (H3 fix) */
+    s_mock_fazakkir_cfg =
+        "{\n"
+        "  \"prayer_enabled\": true,\n"
+        "  \"city\": \"Aswan\",\n"
+        "  \"country\": \"Egypt\",\n"
+        "  \"use_coords\": true,\n"
+        "  \"lat\": 24.0889,\n"
+        "  \"lon\": 32.8998,\n"
+        "  \"method\": 5\n"
+        "}\n";
+    fazakkir_init();
+    s_mock_fazakkir_cfg = NULL;
+
+    /* Day 2 transient WAN outage -> computes Aswan offline (NOT Cairo 16:56!) and retries 5m later */
+    time_t day2_t = 1797210000; /* 2026-12-14 01:00:00 UTC -> 03:00 UTC+2 */
+    s_mock_uclient_resp = NULL;
+    s_uclient_calls = 0;
+    fazakkir_tick(day2_t);
+    assert(s_uclient_calls == 1);
+    assert(strstr(s_last_uclient_cmd, "latitude=24.088900&longitude=32.899800") != NULL);
+    assert(g_fazakkir.prayer_synced_online == false);
+    /* Aswan offline Maghrib in mid-Dec is ~17:10-17:13 (never Cairo's 16:56) */
+    assert(strncmp(g_fazakkir.prayer_times[FAZAKKIR_IDX_MAGHRIB], "17:", 3) == 0);
+
+    /* 5+ minutes later WAN comes back -> automatically retries and locks online timings */
+    s_mock_uclient_resp =
+        "{\"code\":200,\"data\":{\"timings\":{"
+        "\"Fajr\":\"04:58\",\"Sunrise\":\"06:26\",\"Dhuhr\":\"11:46\","
+        "\"Asr\":\"14:53\",\"Maghrib\":\"17:12\",\"Isha\":\"18:28\"}}}";
+    s_uclient_calls = 0;
+    fazakkir_tick(day2_t + 305);
+    assert(s_uclient_calls == 1);
+    assert(g_fazakkir.prayer_synced_online == true);
+    assert(strcmp(g_fazakkir.prayer_times[FAZAKKIR_IDX_SUNRISE], "06:26") == 0);
+    assert(strcmp(g_fazakkir.prayer_times[FAZAKKIR_IDX_MAGHRIB], "17:12") == 0);
+
+    /* Once synced online, subsequent ticks same day make 0 network calls */
+    s_uclient_calls = 0;
+    fazakkir_tick(day2_t + 900);
+    assert(s_uclient_calls == 0);
+
+    /* H3 fix: Changing coordinates/city and calling fazakkir_reload() invalidates cache & fetches immediately */
+    s_mock_fazakkir_cfg =
+        "{\n"
+        "  \"prayer_enabled\": true,\n"
+        "  \"city\": \"Alexandria\",\n"
+        "  \"country\": \"Egypt\",\n"
+        "  \"use_coords\": true,\n"
+        "  \"lat\": 31.2001,\n"
+        "  \"lon\": 29.9187,\n"
+        "  \"method\": 5\n"
+        "}\n";
+    s_mock_uclient_resp =
+        "{\"code\":200,\"data\":{\"timings\":{"
+        "\"Fajr\":\"05:16\",\"Sunrise\":\"06:50\",\"Dhuhr\":\"11:54\","
+        "\"Asr\":\"14:41\",\"Maghrib\":\"16:59\",\"Isha\":\"18:23\"}}}";
+    fazakkir_reload();
+    s_mock_fazakkir_cfg = NULL;
+    assert(g_fazakkir.prayer_synced_online == false);
+
+    s_uclient_calls = 0;
+    fazakkir_tick(day2_t + 905);
+    assert(s_uclient_calls == 1);
+    assert(strstr(s_last_uclient_cmd, "latitude=31.200100&longitude=29.918700") != NULL);
+    assert(g_fazakkir.prayer_synced_online == true);
+    assert(strcmp(g_fazakkir.prayer_times[FAZAKKIR_IDX_MAGHRIB], "16:59") == 0);
+
+    s_mock_uclient_resp = NULL;
+    printf("[PASS] test_fazakkir_ampm_offset_sunrise_and_sync_recovery\n");
+}
+
 int main(void) {
     test_htb_global_and_headroom();
     test_ipt_ip_reuse_and_no_fork_storm();
@@ -774,6 +973,7 @@ int main(void) {
     test_vip_counting_wan_total_and_fractional_scale();
     test_fazakkir_empty_arrays_do_not_bleed();
     test_fazakkir_prayer_speed_and_window_reload();
+    test_fazakkir_ampm_offset_sunrise_and_sync_recovery();
     test_post_htb_tc_speed_and_fq_codel();
     test_hierarchical_vip_htb_and_udp_length();
     test_tc_rebuild_on_quota_unblock_and_ip_reassignment();

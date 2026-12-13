@@ -1327,7 +1327,7 @@ void meter_write_ram_json(void) {
                      tm_val.tm_hour, tm_val.tm_min, tm_val.tm_sec);
         }
 
-        char np_name[32] = "", np_time[12] = "";
+        char np_name[32] = "", np_time[16] = "";
         int np_rem = -1;
         fazakkir_get_next_prayer(now, np_name, sizeof(np_name), np_time, sizeof(np_time), &np_rem);
 

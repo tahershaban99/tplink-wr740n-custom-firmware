@@ -821,13 +821,34 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
       <div class="grid g2" style="margin-bottom:12px">
         <div class="card">
           <div class="sec-h">
-            <h2>🕌 مواقيت الصلاة والتذكير</h2>
-            <span class="sec-badge num" id="fzDate">-</span>
+            <h2>🕌 مواقيت الصلاة والشروق والتذكير</h2>
+            <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap">
+              <span class="sec-badge" id="fzSyncBadge">-</span>
+              <span class="sec-badge num" id="fzDate">-</span>
+            </div>
           </div>
-          <label class="chk"><input type="checkbox" id="fzPrayEn" checked> تفعيل إشعارات مواقيت الصلاة تلقائياً</label>
+          <label class="chk"><input type="checkbox" id="fzPrayEn" checked> تفعيل إشعارات مواقيت الصلاة والشروق تلقائياً</label>
           <div class="grid g2">
-            <div class="fg"><label>المدينة (بالإنجليزية)</label><input class="inp" id="fzCity" placeholder="Cairo"></div>
-            <div class="fg"><label>الدولة (بالإنجليزية)</label><input class="inp" id="fzCountry" placeholder="Egypt"></div>
+            <div class="fg"><label>المحافظة (مصر — تحديد دقيق بدون خطأ CGNAT)</label>
+              <select id="fzGov" onchange="onFzGovChange(true)"></select>
+            </div>
+            <div class="fg"><label>المدينة / المركز التابع لها</label>
+              <select id="fzCenter" onchange="onFzCenterChange()"></select>
+            </div>
+          </div>
+          <div style="background:var(--bg-sub);border:1px solid var(--brd);border-radius:var(--r-sm);padding:8px 10px;margin-bottom:10px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+              <label class="chk" style="margin:0;font-size:11.5px;font-weight:700"><input type="checkbox" id="fzUseCoords"> اعتماد الإحداثيات الدقيقة (يمكن اللصق من Google Maps)</label>
+              <button class="btn sm" type="button" onclick="gpsLocatePrayers()" title="تحديد الإحداثيات من GPS المتصفح">🎯 GPS المتصفح</button>
+            </div>
+            <div class="grid g2" style="gap:8px">
+              <div class="fg" style="margin:0"><label>خط العرض (Latitude)</label><input class="inp num" id="fzLat" placeholder="30.0444" oninput="onFzCoordInput(this)"></div>
+              <div class="fg" style="margin:0"><label>خط الطول (Longitude)</label><input class="inp num" id="fzLon" placeholder="31.2357" oninput="onFzCoordInput(this)"></div>
+            </div>
+          </div>
+          <div class="grid g2">
+            <div class="fg"><label>المدينة (بالإنجليزية — أو لدولة أخرى)</label><input class="inp" id="fzCity" placeholder="Cairo" oninput="onFzManualCity()"></div>
+            <div class="fg"><label>الدولة (بالإنجليزية)</label><input class="inp" id="fzCountry" placeholder="Egypt" oninput="onFzManualCity()"></div>
           </div>
           <div class="fg"><label>طريقة الحساب الفقهية</label>
             <select id="fzMethod">
@@ -1283,7 +1304,7 @@ function render(){
       const ph=Math.floor(pr/60), pm=pr%60;
       const rTxt=ph>0?(ph+' س '+(pm>0?pm+' د':'')):(pm+' دقيقة');
       const soon=(pr<=15);
-      $('sbPrayerName').textContent='صلاة '+pn;
+      $('sbPrayerName').textContent=(pn==='الشروق'?'وقت ':'صلاة ')+pn;
       $('sbPrayerTime').textContent=fmtTime12(pt);
       $('sbPrayerRem').textContent='المتبقي: '+rTxt;
       $('sbPrayerRem').style.color=soon?'var(--warn)':'var(--muted)';
@@ -2000,20 +2021,159 @@ async function saveLanDhcp(){
     toast('تم حفظ وتطبيق إعدادات LAN وDHCP');
   }
 }
-const PRAY_NAMES=['الفجر','الظهر','العصر','المغرب','العشاء'];
-let fzCards=[], fzMacs=[], fzLoaded=false;
+const PRAY_NAMES=['الفجر','الشروق','الظهر','العصر','المغرب','العشاء'];
+/* Compact 27 Egyptian Governorates & ~250 Cities/Centers ("Key:ArGov|ArCity:lat,lon|...") */
+const EG_LOC_RAW=[
+"Cairo:القاهرة|وسط البلد (القاهرة):30.0444,31.2357|مدينة نصر:30.0561,31.3301|مصر الجديدة:30.0866,31.3220|المعادي:29.9602,31.2569|حلوان:29.8414,31.3008|القاهرة الجديدة (التجمع):30.0074,31.4913|الشروق:30.1444,31.6061|بدر:30.1422,31.7161|المقطم:30.0111,31.2981|شبرا:30.0778,31.2456|عين شمس / المطرية:30.1286,31.3194|العاصمة الإدارية:30.0131,31.7344",
+"Giza:الجيزة|الجيزة / الدقي / المهندسين:30.0131,31.2089|الهرم / فيصل:29.9936,31.1531|6 أكتوبر:29.9737,30.9461|الشيخ زايد:30.0444,30.9764|حدائق أكتوبر:29.9192,31.0169|إمبابة / الوراق:30.0825,31.2081|كرداسة:30.0322,31.1119|أوسيم:30.1231,31.1356|منشأة القناطر:30.1819,31.1061|الحوامدية:29.9000,31.2550|البدرشين:29.8528,31.2672|العياط:29.6197,31.2575|الصف:29.5667,31.2833|أطفيح:29.4092,31.2519|الواحات البحرية (الباويطي):28.3492,28.8656",
+"Alexandria:الإسكندرية|وسط الإسكندرية:31.2001,29.9187|سموحة / سيدي جابر:31.2156,29.9422|المنتزه / ميامي / أبو قير:31.2789,30.0186|العامرية:31.0111,29.7950|العجمي / الدخيلة:31.1131,29.7764|برج العرب:30.9167,29.5500|برج العرب الجديدة:30.8853,29.5758",
+"Qalyubia:القليوبية|بنها:30.4660,31.1848|شبرا الخيمة:30.1286,31.2422|العبور:30.2283,31.4797|قليوب:30.1792,31.2056|القناطر الخيرية:30.1931,31.1358|الخانكة:30.2194,31.3681|الخصوص:30.1558,31.3125|طوخ:30.3533,31.2011|قها:30.2836,31.2019|شبين القناطر:30.3128,31.3214|كفر شكر:30.5478,31.2583",
+"Dakahlia:الدقهلية|المنصورة:31.0409,31.3785|طلخا:31.0539,31.3778|ميت غمر:30.7142,31.2589|السنبلاوين:30.8806,31.4583|بلقاس:31.2144,31.3569|دكرنس:31.0886,31.5944|المنزلة:31.1581,31.9369|أجا:30.9417,31.2917|شربين:31.1969,31.5222|منية النصر:31.1264,31.6428|نبروه:31.1117,31.3000|بني عبيد:31.0289,31.6486|تمي الأمديد:30.9358,31.5469|المطرية:31.1828,32.0339|الجمالية:31.1806,31.8639|ميت سلسيل:31.1636,31.7875|الكردي:31.1444,31.7167|محلة دمنة:31.0692,31.4667|جمصة:31.4414,31.5347|المنصورة الجديدة:31.4711,31.4556",
+"Sharqia:الشرقية|الزقازيق:30.5877,31.5020|العاشر من رمضان:30.2994,31.7422|بلبيس:30.4203,31.5622|منيا القمح:30.5117,31.3506|فاقوس:30.7297,31.7981|أبو كبير:30.7250,31.6714|أبو حماد:30.5381,31.6725|ديرب نجم:30.7539,31.4594|ههيا:30.6708,31.5897|الحسينية:30.8617,31.9189|كفر صقر:30.7961,31.6258|أولاد صقر:30.9306,31.6972|الإبراهيمية:30.7186,31.5633|مشتول السوق:30.3606,31.3778|القرين:30.6083,31.7375|القنايات:30.6194,31.4600|الصالحية الجديدة:30.6542,31.9708",
+"Gharbia:الغربية|طنطا:30.7865,31.0004|المحلة الكبرى:30.9706,31.1669|كفر الزيات:30.8256,30.8181|زفتى:30.7142,31.2442|السنطة:30.7478,31.1300|قطور:30.9725,30.9575|بسيون:30.9397,30.8133|سمنود:30.9622,31.2425",
+"Menoufia:المنوفية|شبين الكوم:30.5526,31.0101|مدينة السادات:30.3662,30.5144|منوف:30.4660,30.9314|أشمون:30.2986,30.9764|الباجور:30.4317,31.0369|قويسنا:30.5639,31.1478|بركة السبع:30.6358,31.0825|تلا:30.6803,30.9428|الشهداء:30.5967,30.8989|سرس الليان:30.4436,30.9614",
+"Beheira:البحيرة|دمنهور:31.0341,30.4682|كفر الدوار:31.1339,30.1297|إيتاي البارود:30.8869,30.6639|كوم حمادة:30.7619,30.6983|أبو المطامير:30.9103,30.1736|أبو حمص:31.0989,30.3128|رشيد:31.3995,30.4172|إدكو:31.3075,30.3008|الدلنجات:30.8278,30.5367|حوش عيسى:30.9125,30.2908|شبراخيت:31.0289,30.7136|المحمودية:31.1844,30.5256|الرحمانية:31.1047,30.6442|وادي النطرون:30.4328,30.3203|بدر (التحرير):30.5750,30.7100|النوبارية الجديدة:30.6667,30.0667",
+"Kafr El Sheikh:كفر الشيخ|كفر الشيخ:31.1107,30.9388|دسوق:31.1319,30.6478|فوه:31.2036,30.5503|مطوبس:31.2917,30.5219|بيلا:31.1747,31.2203|الحامول:31.3114,31.1478|بلطيم / البرلس:31.5536,31.0942|سيدي سالم:31.2817,30.7875|قلين:31.0461,30.8542|الرياض:31.2333,30.9472",
+"Damietta:دمياط|دمياط:31.4175,31.8144|دمياط الجديدة:31.4369,31.6744|رأس البر:31.5094,31.8392|فارسكور:31.3297,31.7147|الزرقا:31.2086,31.6353|كفر سعد:31.3556,31.6850|كفر البطيخ:31.4019,31.7419|عزبة البرج:31.5050,31.8417",
+"Port Said:بورسعيد|بورسعيد:31.2653,32.3019|بورفؤاد:31.2469,32.3239|شرق بورسعيد:31.2250,32.3700",
+"Ismailia:الإسماعيلية|الإسماعيلية:30.5965,32.2715|فايد:30.3258,32.3006|التل الكبير:30.5444,31.7850|القنطرة غرب:30.8556,32.3111|القنطرة شرق:30.8528,32.3333|القصاصين:30.5625,31.9369|أبو صوير:30.5750,32.1056",
+"Suez:السويس|السويس:29.9668,32.5498|العين السخنة:29.6002,32.3167|عتاقة:29.9100,32.4500|الجناين:30.0250,32.5650",
+"North Sinai:شمال سيناء|العريش:31.1316,33.7984|بئر العبد:31.0169,33.0103|الشيخ زويد:31.2119,34.1106|رفح:31.2808,34.2414|الحسنة:30.4647,33.7878|نخل:29.9119,33.7467",
+"South Sinai:جنوب سيناء|الطور:28.2417,33.6222|شرم الشيخ:27.9158,34.3300|دهب:28.5091,34.5136|نويبع:29.0468,34.6634|طابا:29.4925,34.8959|سانت كاترين:28.5559,33.9760|رأس سدر:29.5933,32.7175|أبو رديس:28.8950,33.1856|أبو زنيمة:29.0544,33.1039",
+"Beni Suef:بني سويف|بني سويف:29.0661,31.0994|بني سويف الجديدة:29.0389,31.1356|الواسطى:29.3372,31.2056|ناصر (بوش):29.1636,31.1269|إهناسيا:29.0856,30.9344|ببا:28.9228,31.0014|سمسطا:28.9167,30.8500|الفشن:28.8014,30.8989",
+"Faiyum:الفيوم|الفيوم:29.3084,30.8428|الفيوم الجديدة:29.2750,30.9361|سنورس:29.4072,30.8658|طامية:29.4775,30.9608|إطسا:29.2375,30.7903|أبشواي:29.3569,30.6806|يوسف الصديق:29.3833,30.5333",
+"Minya:المنيا|المنيا:28.1099,30.7503|المنيا الجديدة:28.0844,30.8114|ملوي:27.7314,30.8417|سمالوط:28.3111,30.7083|مغاغة:28.6483,30.8422|بني مزار:28.5008,30.8028|مطاي:28.4189,30.7789|أبو قرقاص:27.9314,30.8383|دير مواس:27.6414,30.8492|العدوة:28.6967,30.7517",
+"Asyut:أسيوط|أسيوط:27.1809,31.1837|أسيوط الجديدة:27.2694,31.2917|ديروط:27.5561,30.8092|القوصية:27.4422,30.8183|منفلوط:27.3106,30.9708|أبنوب:27.2697,31.1519|الفتح:27.1833,31.2167|أبو تيج:27.0442,31.3197|صدفا:26.9508,31.3686|الغنايم:26.8761,31.3289|ساحل سليم:27.0589,31.3392|البداري:26.9925,31.4156",
+"Sohag:سوهاج|سوهاج:26.5569,31.6948|سوهاج الجديدة:26.4472,31.6667|أخميم:26.5642,31.7456|جرجا:26.3383,31.8917|طهطا:26.7694,31.5019|طما:26.9114,31.4383|المراغة:26.6983,31.6022|البلينا:26.2336,32.0022|المنشأة:26.4769,31.8022|دار السلام:26.2694,32.0528|جهينة:26.6714,31.4975|ساقلتة:26.6578,31.6675",
+"Qena:قنا|قنا:26.1551,32.7160|قنا الجديدة:26.2167,32.7667|نجع حمادي:26.0494,32.2414|دشنا:26.1219,32.4736|قوص:25.9147,32.7636|نقادة:25.9025,32.7244|فرشوط:26.0542,32.1633|أبو تشت:26.1189,32.0947|الوقف:26.0794,32.3922|قفط:25.9978,32.8158",
+"Luxor:الأقصر|الأقصر:25.6872,32.6396|إسنا:25.2934,32.5540|أرمنت:25.6197,32.5397|القرنة:25.7294,32.6083|الطود:25.5819,32.5175|الزينية:25.7536,32.6797|البياضية:25.6578,32.6258|طيبة الجديدة:25.7417,32.7583",
+"Aswan:أسوان|أسوان:24.0889,32.8998|أسوان الجديدة:24.1944,32.8750|إدفو:24.9785,32.8758|كوم أمبو:24.4767,32.9463|دراو:24.4036,32.9242|نصر النوبة:24.5394,32.9772|أبو سمبل:22.3460,31.6156",
+"Red Sea:البحر الأحمر|الغردقة:27.2579,33.8116|الجونة:27.3942,33.6782|سفاجا:26.7492,33.9369|القصير:26.1044,34.2778|رأس غارب:28.3592,33.0775|مرسى علم:25.0676,34.8790|شلاتين:23.1319,35.5853|حلايب:22.2236,36.6472",
+"New Valley:الوادي الجديد|الخارجة:25.4390,30.5586|الداخلة (موط):25.4947,28.9792|الفرافرة:27.0567,27.9703|باريس:24.6644,30.5989|بلاط:25.5600,29.2667",
+"Matrouh:مطروح|مرسى مطروح:31.3543,27.2373|العلمين:30.8300,28.9550|العلمين الجديدة:30.8936,28.8986|الحمام:30.8419,29.3942|الضبعة:31.0297,28.4422|سيدي براني:31.6108,25.9256|السلوم:31.5536,25.1567|سيوة:29.2032,25.5195"
+];
+const EG_GOVS=EG_LOC_RAW.map(row=>{
+  const p=row.split('|'), [key,ar]=p[0].split(':');
+  const cities=p.slice(1).map(c=>{const [nm,ll]=c.split(':'),[la,lo]=ll.split(',');return {nm,lat:+la,lon:+lo};});
+  return {key,ar,cities};
+});
+let fzCards=[], fzMacs=[], fzRawTimes=[], fzLoaded=false, fzLocSnap='';
+(function initFzGovSelect(){
+  const g=$('fzGov'); if(!g)return;
+  g.innerHTML='<option value="">🌐 مخصص / دولة أخرى (إدخال يدوي)</option>'+EG_GOVS.map(x=>`<option value="${esc(x.key)}">${esc(x.ar)}</option>`).join('');
+  onFzGovChange(false);
+})();
+function onFzGovChange(applyFirst){
+  const gk=$('fzGov').value, cSel=$('fzCenter');
+  const gov=EG_GOVS.find(x=>x.key===gk);
+  if(!gov){
+    cSel.innerHTML='<option value="">— إدخال يدوي للمدينة أو الإحداثيات —</option>';
+    cSel.disabled=true;
+    return;
+  }
+  cSel.disabled=false;
+  cSel.innerHTML=gov.cities.map((c,idx)=>`<option value="${idx}">${esc(c.nm)}</option>`).join('');
+  if(applyFirst){cSel.value='0';onFzCenterChange();}
+}
+function onFzCenterChange(){
+  const gov=EG_GOVS.find(x=>x.key===$('fzGov').value);
+  if(!gov)return;
+  const c=gov.cities[+$('fzCenter').value]||gov.cities[0];
+  if(!c)return;
+  $('fzLat').value=c.lat.toFixed(4);
+  $('fzLon').value=c.lon.toFixed(4);
+  $('fzUseCoords').checked=true;
+  $('fzCity').value=gov.key;
+  $('fzCountry').value='Egypt';
+}
+function onFzCoordInput(el){
+  const v=(el.value||'').trim().replace(/،/g,',');
+  if(v.includes(',')){
+    const pts=v.split(',').map(s=>parseFloat(s.trim()));
+    if(pts.length>=2&&!isNaN(pts[0])&&!isNaN(pts[1])){
+      $('fzLat').value=pts[0].toFixed(6);
+      $('fzLon').value=pts[1].toFixed(6);
+      $('fzUseCoords').checked=true;
+      $('fzGov').value='';onFzGovChange(false);
+      return;
+    }
+  }
+  if($('fzLat').value.trim()&&$('fzLon').value.trim()) $('fzUseCoords').checked=true;
+}
+function onFzManualCity(){
+  if($('fzGov').value){$('fzGov').value='';onFzGovChange(false);$('fzUseCoords').checked=false;}
+}
+function gpsLocatePrayers(){
+  if(!navigator.geolocation){toast('المتصفح لا يدعم GPS — اختر مدينتك من القائمة أو الصق الإحداثيات من Google Maps');return;}
+  toast('جاري طلب الموقع الدقيق من GPS المتصفح...');
+  navigator.geolocation.getCurrentPosition(pos=>{
+    $('fzLat').value=pos.coords.latitude.toFixed(6);
+    $('fzLon').value=pos.coords.longitude.toFixed(6);
+    $('fzUseCoords').checked=true;
+    $('fzGov').value='';onFzGovChange(false);
+    toast('تم التقاط إحداثيات موقعك بدقة — اضغط حفظ أو تحديث المواقيت');
+  },()=>{
+    toast('منع المتصفح الـ GPS على اتصال HTTP المحلي — اختر المحافظة والمركز من القائمة أو الصق الإحداثيات من Google Maps');
+  },{enableHighAccuracy:true,timeout:8000});
+}
+function syncFzGovDropdowns(r){
+  let gk=r.gov||'';
+  const la=parseFloat(r.lat), lo=parseFloat(r.lon);
+  if(!gk && r.use_coords && !isNaN(la) && !isNaN(lo)){
+    for(const g of EG_GOVS){
+      if(g.cities.some(c=>Math.abs(c.lat-la)<0.002&&Math.abs(c.lon-lo)<0.002)){gk=g.key;break;}
+    }
+  }
+  const gov=EG_GOVS.find(x=>x.key===gk);
+  if(gov){
+    $('fzGov').value=gov.key;
+    onFzGovChange(false);
+    let bestIdx=0, bestD=999;
+    gov.cities.forEach((c,idx)=>{
+      const d=Math.abs(c.lat-la)+Math.abs(c.lon-lo);
+      if(d<bestD){bestD=d;bestIdx=idx;}
+    });
+    $('fzCenter').value=String(bestIdx);
+  }else{
+    $('fzGov').value='';
+    onFzGovChange(false);
+  }
+}
+function calcAdjTime12(raw, off){
+  if(!raw||typeof raw!=='string')return {adj:'--:--',orig:''};
+  const m=raw.trim().match(/^(\d{1,2}):(\d{2})$/);
+  if(!m)return {adj:fmtTime12(raw),orig:''};
+  const base=parseInt(m[1],10)*60+parseInt(m[2],10);
+  const d=parseInt(off,10)||0;
+  const tot=((base+d)%1440+1440)%1440;
+  const f=mn=>{const h24=Math.floor(mn/60),mm=String(mn%60).padStart(2,'0'),ap=h24>=12?'PM':'AM',h12=(h24%12)||12;return h12+':'+mm+' '+ap;};
+  return {adj:f(tot),orig:d!==0?f(base):''};
+}
+function updPrayCardOff(i, val){
+  const t=calcAdjTime12(fzRawTimes[i], val);
+  const aEl=document.querySelector(`[data-p-adj="${i}"]`), oEl=document.querySelector(`[data-p-orig="${i}"]`);
+  if(aEl) aEl.textContent=t.adj;
+  if(oEl) oEl.textContent=t.orig?('الأصل: '+t.orig):(i===1?'تنبيه فقط':'');
+}
 function onAzSrcChange(){
   if($('fzAzSrc').value==='quran') $('fzAzUrl').value='https://api.alquran.cloud/v1/ayah/random/quran-uthmani';
 }
 function renderPrayerGrid(times, onArr, offArr){
-  $('fzPrayerGrid').innerHTML=PRAY_NAMES.map((nm,i)=>`
+  fzRawTimes=Array.isArray(times)?times.slice():[];
+  $('fzPrayerGrid').innerHTML=PRAY_NAMES.map((nm,i)=>{
+    const off=(offArr&&offArr[i])||0;
+    const t=calcAdjTime12(times&&times[i], off);
+    const sub=t.orig?('الأصل: '+t.orig):(i===1?'تنبيه فقط':'');
+    return `
     <div class="kv" style="text-align:center">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px">
-        <label style="font-size:11px;font-weight:700;cursor:pointer"><input type="checkbox" class="fz-pon" data-i="${i}" ${onArr[i]!==false?'checked':''}> ${nm}</label>
-        <input class="tinp num fz-poff" data-i="${i}" type="number" min="-30" max="30" value="${offArr[i]||0}" style="width:44px;text-align:center" title="تعديل بالدقائق (±)">
+        <label style="font-size:11px;font-weight:700;cursor:pointer"><input type="checkbox" class="fz-pon" data-i="${i}" ${(!onArr||onArr[i]!==false)?'checked':''}> ${i===1?'🌅 ':'🕌 '}${nm}</label>
+        <input class="tinp num fz-poff" data-i="${i}" type="number" min="-30" max="30" value="${off}" style="width:44px;text-align:center" title="تعديل بالدقائق (±)" oninput="updPrayCardOff(${i},this.value)">
       </div>
-      <strong class="num" style="font-size:14px;color:var(--pri)">${esc((times&&times[i])?fmtTime12(times[i]):'--:--')}</strong>
-    </div>`).join('');
+      <strong class="num" data-p-adj="${i}" style="font-size:14px;color:var(--pri);display:block">${esc(t.adj)}</strong>
+      <small class="num" data-p-orig="${i}" style="font-size:10px;color:var(--muted);display:block;min-height:13px">${esc(sub)}</small>
+    </div>`;
+  }).join('');
 }
 function renderFazakkirDevs(){
   const box=$('fzDevList'); if(!box||!S||!S.devices)return;
@@ -2047,9 +2207,20 @@ async function loadFazakkir(){
   try{
     const r=await api('fazakkir_get'); if(!r.ok)return;
     $('fzDate').textContent=r.prayer_date||'غير محدث';
+    if($('fzSyncBadge')){
+      const onl=!!r.prayer_online, hasD=!!r.prayer_date;
+      const lbl=r.area||(r.city||'Cairo');
+      $('fzSyncBadge').textContent=(hasD?(onl?'✓ أونلاين':'⚡ حساب فلكي محلي'):'غير محدث')+' • '+lbl;
+      $('fzSyncBadge').style.color=onl?'var(--ok)':'var(--warn)';
+    }
     $('fzPrayEn').checked=r.prayer_enabled!==false;
     $('fzCity').value=r.city||'Cairo'; $('fzCountry').value=r.country||'Egypt';
+    $('fzUseCoords').checked=!!r.use_coords;
+    $('fzLat').value=(r.lat!==undefined&&r.lat!==null)?Number(r.lat).toFixed(4):'30.0444';
+    $('fzLon').value=(r.lon!==undefined&&r.lon!==null)?Number(r.lon).toFixed(4):'31.2357';
+    syncFzGovDropdowns(r);
     $('fzMethod').value=String(r.method||5);
+    fzLocSnap=[$('fzCity').value,$('fzCountry').value,$('fzUseCoords').checked,$('fzLat').value,$('fzLon').value,$('fzMethod').value].join('|');
     $('fzPrayRec').value=String(r.prayer_recipient_mode||0);
     $('fzPrayRep').value=r.prayer_repeat_min??10;
     $('fzAction').value=String(r.prayer_action||0);
@@ -2057,7 +2228,7 @@ async function loadFazakkir(){
     $('fzKbps').value=r.prayer_kbps||5;
     $('fzDur').value=r.prayer_dur_min||15;
     fzMacs=r.prayer_macs||[];
-    renderPrayerGrid(r.prayer_times, r.prayer_on||[true,true,true,true,true], r.prayer_offset||[0,0,0,0,0]);
+    renderPrayerGrid(r.prayer_times, r.prayer_on||[true,true,true,true,true,true], r.prayer_offset||[0,0,0,0,0,0]);
     renderFazakkirDevs();
     $('fzAzEn').checked=!!r.azkar_enabled;
     $('fzAzInt').value=r.azkar_interval_min||60;
@@ -2070,7 +2241,7 @@ async function loadFazakkir(){
     fzLoaded=true;
   }catch(e){}
 }
-async function saveFazakkir(){
+async function saveFazakkir(skipAutoRefresh){
   if(!fzLoaded){
     await loadFazakkir();
     if(!fzLoaded){toast('تعذر تحميل بيانات فذكر الحالية — أعد المحاولة');return false;}
@@ -2081,10 +2252,21 @@ async function saveFazakkir(){
   const macs=[];
   document.querySelectorAll('.fz-mac:checked').forEach(el=>macs.push(el.value));
   fzMacs=macs;
+  const govObj=EG_GOVS.find(x=>x.key===$('fzGov').value);
+  const cenObj=govObj?(govObj.cities[+$('fzCenter').value]||govObj.cities[0]):null;
+  const areaLbl=(govObj&&cenObj)?(cenObj.nm+' — '+govObj.ar):'';
+  const latNum=parseFloat($('fzLat').value);
+  const lonNum=parseFloat($('fzLon').value);
+  const useCoords=!!($('fzUseCoords').checked && !isNaN(latNum) && !isNaN(lonNum));
   const payload={
     prayer_enabled:$('fzPrayEn').checked,
     city:$('fzCity').value.trim()||'Cairo',
     country:$('fzCountry').value.trim()||'Egypt',
+    gov:govObj?govObj.key:'',
+    area:areaLbl,
+    use_coords:useCoords,
+    lat:isNaN(latNum)?30.0444:latNum,
+    lon:isNaN(lonNum)?31.2357:lonNum,
     method:parseInt($('fzMethod').value,10)||5,
     prayer_on:pOn, prayer_offset:pOff,
     prayer_recipient_mode:parseInt($('fzPrayRec').value,10)||0,
@@ -2101,41 +2283,66 @@ async function saveFazakkir(){
     azkar_url:$('fzAzUrl').value.trim(),
     cards:fzCards.filter(c=>c.text.trim()).map(c=>({text:c.text.trim(),enabled:c.enabled!==false,max_daily:parseInt(c.max_daily,10)||0}))
   };
+  const newSnap=[payload.city,payload.country,payload.use_coords,payload.lat.toFixed(4),payload.lon.toFixed(4),String(payload.method)].join('|');
+  const locChanged=(newSnap!==fzLocSnap);
   const r=await api('fazakkir_save',payload);
+  if(r&&r.ok){
+    fzLocSnap=newSnap;
+    if(!skipAutoRefresh && locChanged){
+      toast('تم الحفظ — جاري تحديث مواقيت المنطقة الجديدة...');
+      const rf=await api('fazakkir_refresh');
+      await loadFazakkir();
+      poll();
+      toast((rf&&rf.msg)||'تم حفظ وتحديث مواقيت الصلاة');
+      return true;
+    }
+    await loadFazakkir();
+    poll();
+  }
   toast(r&&r.ok?'تم حفظ وتطبيق إعدادات فذكر':((r&&(r.msg||r.error))||'حدث خطأ أثناء الحفظ'));
   return !!(r&&r.ok);
 }
 async function refreshPrayers(){
-  if(fzLoaded) await saveFazakkir();
-  toast('جاري جلب مواقيت الصلاة...');
+  if(fzLoaded) await saveFazakkir(true);
+  toast('جاري جلب مواقيت الصلاة والشروق...');
   const r=await api('fazakkir_refresh');
-  toast(r.msg||(r.ok?'تم تحديث المواقيت':'تعذر الجلب'));
-  if(r.ok) loadFazakkir();
+  await loadFazakkir();
+  poll();
+  toast(r.msg||(r.ok?'تم تحديث المواقيت':'تعذر الجلب من الإنترنت'));
 }
 async function autolocatePrayers(){
-  toast('جاري تحديد موقعك تلقائياً...');
+  toast('جاري تحديد موقعك تلقائياً عبر الـ IP...');
   try{
     const r=await api('fazakkir_autolocate');
     if(r&&r.ok){
       if(fzLoaded){
         if(r.city)$('fzCity').value=r.city;
         if(r.country)$('fzCountry').value=r.country;
-        await saveFazakkir();
+        $('fzGov').value='';onFzGovChange(false);
+        if(r.lat||r.lon){
+          $('fzLat').value=Number(r.lat).toFixed(4);
+          $('fzLon').value=Number(r.lon).toFixed(4);
+          $('fzUseCoords').checked=true;
+        }else{
+          $('fzUseCoords').checked=false;
+        }
+        await saveFazakkir(true);
       }
       await loadFazakkir();
+      poll();
     }
     toast((r&&r.msg)||(r&&r.ok?'تم تحديد الموقع وتحديث المواقيت':'تعذر التحديد'));
   }catch(e){toast('تعذر الاتصال بالراوتر لتحديد الموقع');}
 }
 async function fetchZikrNow(){
-  if(fzLoaded) await saveFazakkir();
+  if(fzLoaded) await saveFazakkir(true);
   toast('جاري جلب ذكر من المصدر...');
   const r=await api('fazakkir_fetch_zikr');
   toast(r.msg||(r.ok?'تمت الإضافة':'تعذر الجلب'));
   if(r.ok) loadFazakkir();
 }
 async function testFazakkir(kind){
-  if(fzLoaded) await saveFazakkir();
+  if(fzLoaded) await saveFazakkir(true);
   const r=await api('fazakkir_test',{kind});
   toast(r.msg||(r.ok?'تم الإرسال':'تعذر الإرسال'));
 }
