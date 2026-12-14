@@ -332,10 +332,10 @@ void fw_sync_blocks_and_vip(rmeter_device_t *devs, int count) {
     prune_orphan_chain_rules("RMETER_UL", true, devs, count);
 }
 
-/* Compensate L2/IP/TCP framing + ACK pacing overhead (~6% DL, ~2% UL so upload cap stays tight) */
+/* Compensate L2/IP/TCP framing + ACK pacing overhead (~6% DL, ~4% UL so upload goodput reaches target) */
 static uint32_t compensate_goodput_kbps(uint32_t target_kbps, bool is_dl) {
     if (target_kbps == 0) return 0;
-    uint64_t pct = is_dl ? 106ULL : 102ULL;
+    uint64_t pct = is_dl ? 106ULL : 104ULL;
     uint64_t comp = ((uint64_t)target_kbps * pct + 50ULL) / 100ULL;
     if (comp < 5ULL) comp = 5ULL;
     if (comp > 1000000ULL) comp = 1000000ULL;
