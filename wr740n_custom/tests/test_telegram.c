@@ -279,6 +279,9 @@ int main(void) {
     handle_callback("cb4", "6627478378", 100, "setspd:AA:BB:CC:DD:EE:01:5000:2000");
     assert(g_devices[0].cap_down_kbps == 5000 && g_devices[0].cap_up_kbps == 2000);
 
+    assert(meter_set_tg_user_quota("999888777", "أحمد", 100ULL * 1073741824ULL));
+    handle_callback("cb5_bad", "6627478378", 100, "tgset:AA:BB:CC:DD:EE:01:555555");
+    assert(g_devices[0].tg_chat_id[0] == '\0');
     handle_callback("cb5", "6627478378", 100, "tgset:AA:BB:CC:DD:EE:01:999888777");
     assert(strcmp(g_devices[0].tg_chat_id, "999888777") == 0);
 

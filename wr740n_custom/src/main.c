@@ -83,6 +83,18 @@ static void process_ctrl_json(const char *req, char *resp, size_t resp_sz) {
         json_get_str(req, "mac", mac, sizeof(mac));
         if (!mac[0]) { snprintf(resp, resp_sz, "{\"ok\":false,\"error\":\"missing mac\"}"); return; }
 
+        bool has_chat = json_get_str(req, "tg_chat_id", chat, sizeof(chat));
+        if (has_chat && chat[0]) {
+            pthread_mutex_lock(&g_lock);
+            int q_ok = meter_find_tg_user_quota(chat);
+            pthread_mutex_unlock(&g_lock);
+            if (q_ok < 0) {
+                snprintf(resp, resp_sz,
+                         "{\"ok\":false,\"msg\":\"معرف التليجرام غير مسجل في قائمة المستخدمين — أضفه أولاً من باقات المستخدمين\"}");
+                return;
+            }
+        }
+
         if (json_get_str(req, "name", name, sizeof(name))) meter_set_device_name(mac, name);
         uint64_t q = 0;
         if (json_get_u64(req, "quota_bytes", &q)) meter_set_device_quota(mac, q);
@@ -103,7 +115,7 @@ static void process_ctrl_json(const char *req, char *resp, size_t resp_sz) {
         if (json_get_bool(req, "gaming_mode", &g)) meter_set_device_gaming(mac, g);
         bool su = false;
         if (json_get_bool(req, "speed_unlocked", &su)) meter_set_device_speed_unlocked(mac, su);
-        if (json_get_str(req, "tg_chat_id", chat, sizeof(chat))) meter_set_device_telegram(mac, chat);
+        if (has_chat) meter_set_device_telegram(mac, chat);
         if (json_get_str(req, "bound_ip", bound_ip, sizeof(bound_ip))) {
             char cur_name[48] = {0};
             if (name[0]) {

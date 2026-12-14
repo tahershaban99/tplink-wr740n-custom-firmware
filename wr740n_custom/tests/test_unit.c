@@ -118,6 +118,7 @@ static void test_meter_scaling_and_quota(void) {
     /* Verify binding, telegram, reset & delete */
     assert(meter_set_device_binding("11:22:33:44:55:66", "192.168.1.55"));
     assert(strcmp(g_devices[0].bound_ip, "192.168.1.55") == 0);
+    assert(meter_set_tg_user_quota("123456789", "User1", 0));
     assert(meter_set_device_telegram("11:22:33:44:55:66", "123456789"));
     assert(strcmp(g_devices[0].tg_chat_id, "123456789") == 0);
     assert(meter_reset_device_usage("11:22:33:44:55:66"));
@@ -325,9 +326,6 @@ static void test_tg_user_quotas_and_unassigned_policy(void) {
     assert(meter_add_device_quota("AA:BB:CC:00:00:03", 5 * GB));
     assert(!g_devices[3].blocked && !g_devices[3].auto_blocked);
 
-    assert(meter_delete_tg_user_quota("111222"));
-    assert(g_tg_quota_count == 0);
-
     /* Temporary VIP activation and expiry */
     assert(meter_user_set_device_vip("111222", "AA:BB:CC:00:00:01", 15));
     assert(g_devices[0].gaming_mode && g_devices[0].vip_until > time(NULL));
@@ -335,6 +333,26 @@ static void test_tg_user_quotas_and_unassigned_policy(void) {
     g_devices[0].vip_until = time(NULL) - 1;
     meter_tick(1.0);
     assert(!g_devices[0].gaming_mode && g_devices[0].vip_until == 0);
+
+    /* Reject linking to unregistered Telegram ID */
+    assert(!meter_set_device_telegram("AA:BB:CC:00:00:01", "999999"));
+    assert(strcmp(g_devices[0].tg_chat_id, "111222") == 0);
+
+    /* Deleting user must unlink all its devices and apply unassigned policy immediately */
+    assert(meter_delete_tg_user_quota("111222"));
+    assert(g_tg_quota_count == 0);
+    assert(g_devices[0].tg_chat_id[0] == '\0' && g_devices[1].tg_chat_id[0] == '\0');
+    assert(g_devices[0].quota_bytes == 5 * GB && g_devices[0].cap_down_kbps == 2000 && g_devices[0].cap_up_kbps == 1000);
+    assert(g_devices[0].blocked && g_devices[0].auto_blocked); /* 60 GB used >= 5 GB unassigned quota */
+
+    /* Orphan tg_chat_id in devices.db must be cleaned up on meter_load_all() */
+    snprintf(g_devices[3].tg_chat_id, 32, "22");
+    g_devices[3].quota_bytes = 0;
+    g_devices[3].cap_down_kbps = 0;
+    assert(meter_save_all());
+    meter_load_all();
+    assert(g_devices[3].tg_chat_id[0] == '\0');
+    assert(g_devices[3].quota_bytes == 5 * GB && g_devices[3].cap_down_kbps == 2000);
 
     printf("[PASS] test_tg_user_quotas_and_unassigned_policy\n");
 }

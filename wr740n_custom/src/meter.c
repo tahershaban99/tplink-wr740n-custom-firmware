@@ -485,6 +485,30 @@ void meter_load_all(void) {
         }
         fclose(fp);
     }
+
+    /* Clean up orphan tg_chat_id references not present in tg_quotas.conf */
+    for (int i = 0; i < g_device_count; i++) {
+        if (g_devices[i].tg_chat_id[0] != '\0' &&
+            meter_find_tg_user_quota(g_devices[i].tg_chat_id) < 0) {
+            g_devices[i].tg_chat_id[0] = '\0';
+            if (g_config.unassigned_policy_enabled) {
+                g_devices[i].quota_bytes = g_config.unassigned_quota_bytes;
+                g_devices[i].cap_down_kbps = g_config.unassigned_down_kbps;
+                g_devices[i].cap_up_kbps = g_config.unassigned_up_kbps;
+                g_devices[i].speed_unlocked = false;
+                g_devices[i].alert_flags = 0;
+            }
+            uint64_t du = meter_scaled_bytes(g_devices[i].up_bytes + g_devices[i].down_bytes);
+            if (g_devices[i].quota_bytes > 0 && du >= g_devices[i].quota_bytes) {
+                g_devices[i].blocked = true;
+                g_devices[i].auto_blocked = true;
+            } else if (g_devices[i].auto_blocked) {
+                g_devices[i].blocked = false;
+                g_devices[i].auto_blocked = false;
+            }
+            g_flash_dirty = true;
+        }
+    }
 }
 
 static bool commit_tmp_file(FILE *fp, const char *tmp_path, const char *dst_path) {
@@ -1625,31 +1649,51 @@ static void sync_tg_user_enforcement_locked(const char *chat_id) {
     }
 }
 
+static void apply_unassigned_policy_to_device_locked(rmeter_device_t *d) {
+    if (!d) return;
+    if (g_config.unassigned_policy_enabled) {
+        d->quota_bytes = g_config.unassigned_quota_bytes;
+        d->cap_down_kbps = g_config.unassigned_down_kbps;
+        d->cap_up_kbps = g_config.unassigned_up_kbps;
+        d->speed_unlocked = false;
+        d->alert_flags = 0;
+        g_tc_dirty = true;
+    }
+    uint64_t du = meter_scaled_bytes(d->up_bytes + d->down_bytes);
+    if (d->quota_bytes > 0 && du >= d->quota_bytes) {
+        if (!d->blocked) {
+            d->blocked = true;
+            d->auto_blocked = true;
+            g_fw_dirty = true;
+            g_tc_dirty = true;
+        }
+    } else if (d->auto_blocked) {
+        d->blocked = false;
+        d->auto_blocked = false;
+        g_fw_dirty = true;
+        g_tc_dirty = true;
+    }
+}
+
 bool meter_set_device_telegram(const char *mac, const char *chat_id) {
     pthread_mutex_lock(&g_lock);
     int idx = meter_find_by_mac_or_ip(mac);
     if (idx < 0) { pthread_mutex_unlock(&g_lock); return false; }
+    const char *cid = chat_id ? chat_id : "";
+    if (cid[0] && meter_find_tg_user_quota(cid) < 0) {
+        pthread_mutex_unlock(&g_lock);
+        return false;
+    }
     char old_cid[RMETER_MAX_CHAT_ID];
     snprintf(old_cid, sizeof(old_cid), "%s", g_devices[idx].tg_chat_id);
-    snprintf(g_devices[idx].tg_chat_id, sizeof(g_devices[idx].tg_chat_id), "%s", chat_id ? chat_id : "");
-    if (old_cid[0]) sync_tg_user_enforcement_locked(old_cid);
+    snprintf(g_devices[idx].tg_chat_id, sizeof(g_devices[idx].tg_chat_id), "%s", cid);
+    if (old_cid[0] && strcmp(old_cid, cid) != 0) {
+        sync_tg_user_enforcement_locked(old_cid);
+    }
     if (g_devices[idx].tg_chat_id[0]) {
         sync_tg_user_enforcement_locked(g_devices[idx].tg_chat_id);
-    } else {
-        uint64_t du = meter_scaled_bytes(g_devices[idx].up_bytes + g_devices[idx].down_bytes);
-        if (g_devices[idx].quota_bytes > 0 && du >= g_devices[idx].quota_bytes) {
-            if (!g_devices[idx].blocked) {
-                g_devices[idx].blocked = true;
-                g_devices[idx].auto_blocked = true;
-                g_fw_dirty = true;
-                g_tc_dirty = true;
-            }
-        } else if (g_devices[idx].auto_blocked) {
-            g_devices[idx].blocked = false;
-            g_devices[idx].auto_blocked = false;
-            g_fw_dirty = true;
-            g_tc_dirty = true;
-        }
+    } else if (old_cid[0]) {
+        apply_unassigned_policy_to_device_locked(&g_devices[idx]);
     }
     g_flash_dirty = true;
     pthread_mutex_unlock(&g_lock);
@@ -1730,7 +1774,12 @@ bool meter_delete_tg_user_quota(const char *chat_id) {
         g_tg_quotas[i] = g_tg_quotas[i + 1];
     }
     g_tg_quota_count--;
-    sync_tg_user_enforcement_locked(cid_copy);
+    for (int i = 0; i < g_device_count; i++) {
+        if (strcmp(g_devices[i].tg_chat_id, cid_copy) == 0) {
+            g_devices[i].tg_chat_id[0] = '\0';
+            apply_unassigned_policy_to_device_locked(&g_devices[i]);
+        }
+    }
     g_flash_dirty = true;
     pthread_mutex_unlock(&g_lock);
     return true;

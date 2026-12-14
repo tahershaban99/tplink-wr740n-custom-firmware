@@ -2836,20 +2836,23 @@ static void send_device_tg_picker(const char *chat_id, int64_t edit_msg_id,
     return;
   size_t pos = snprintf(kb, 1400, "{\"inline_keyboard\":[");
   bool first = true;
-  for (int i = 0; i < s_tg_user_count && i < 6 && pos + 140 < 1200; i++) {
+  pthread_mutex_lock(&g_lock);
+  int qcnt = g_tg_quota_count;
+  for (int i = 0; i < qcnt && i < 8 && pos + 140 < 1200; i++) {
     char nm[32];
-    json_safe_label(s_tg_users[i].name[0] ? s_tg_users[i].name
-                                          : s_tg_users[i].chat_id,
-                    nm, sizeof(nm));
+    const char *raw_lbl = g_tg_quotas[i].label[0] ? g_tg_quotas[i].label
+                                                   : g_tg_quotas[i].chat_id;
+    json_safe_label(raw_lbl, nm, sizeof(nm));
     int kn = snprintf(
         kb + pos, 1400 - pos,
         "%s[{\"text\":\"👤 %s (%s)\",\"callback_data\":\"tgset:%s:%s\"}]",
-        first ? "" : ",", nm, s_tg_users[i].chat_id, mac,
-        s_tg_users[i].chat_id);
+        first ? "" : ",", nm, g_tg_quotas[i].chat_id, mac,
+        g_tg_quotas[i].chat_id);
     if (kn > 0)
       pos += ((size_t)kn < 1400 - pos) ? (size_t)kn : (1399 - pos);
     first = false;
   }
+  pthread_mutex_unlock(&g_lock);
   pos += snprintf(
       kb + pos, 1400 - pos,
       "%s[{\"text\":\"✏️ إدخال Chat ID يدوياً\",\"callback_data\":\"ptg:%s\"},"
@@ -3926,7 +3929,13 @@ static void handle_pending_input(const char *chat_id, pend_kind_t kind,
     send_admin_device_control(chat_id, 0, mac);
   } else if (kind == PEND_DEV_CHAT) {
     const char *cid = (strcmp(s, "0") == 0 || strcmp(s, "off") == 0) ? "" : s;
-    meter_set_device_telegram(mac, cid);
+    if (!meter_set_device_telegram(mac, cid)) {
+      telegram_send_message(
+          chat_id,
+          "⚠️ معرف التليجرام غير مسجل في قائمة المستخدمين! أضفه أولاً من «المستخدمين وتقسيم الباقة».",
+          NULL);
+      return;
+    }
     meter_save_all();
     meter_write_ram_json();
     send_admin_device_control(chat_id, 0, mac);
@@ -4548,7 +4557,11 @@ static bool handle_callback_admin(const char *cb_id, const char *chat_id,
     const char *tail = NULL;
     if (parse_mac_tail(data + 6, 1, mac, sizeof(mac), &tail) &&
         sscanf(tail, "%31s", cid) == 1) {
-      meter_set_device_telegram(mac, cid);
+      if (!meter_set_device_telegram(mac, cid)) {
+        tg_answer_callback_sync(cb_id, "⚠️ المعرف غير مسجل في قائمة المستخدمين!");
+        return true;
+      }
+      meter_save_all();
       meter_write_ram_json();
       send_admin_device_control(chat_id, msg_id, mac);
     }
