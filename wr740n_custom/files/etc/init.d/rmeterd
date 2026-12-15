@@ -8,6 +8,12 @@ PROG=/usr/sbin/rmeterd
 
 start_service() {
     mkdir -p /etc/rmeter /tmp/rmeter
+    rm -f /tmp/fw_ota.bin 2>/dev/null || true
+    # Keep conntrack & VM reserves bounded on 32MB RAM devices
+    sysctl -w net.netfilter.nf_conntrack_max=2048 >/dev/null 2>&1 || true
+    sysctl -w net.netfilter.nf_conntrack_tcp_timeout_established=1800 >/dev/null 2>&1 || true
+    sysctl -w net.netfilter.nf_conntrack_udp_timeout=30 >/dev/null 2>&1 || true
+    sysctl -w vm.min_free_kbytes=1024 >/dev/null 2>&1 || true
     procd_open_instance
     procd_set_param command "$PROG"
     procd_set_param respawn 3600 5 5

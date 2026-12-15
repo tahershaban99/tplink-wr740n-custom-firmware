@@ -1062,7 +1062,7 @@ void meter_tick(double dt_sec) {
             g_devices[i].online = s_wifi_seen[i];
         } else {
             if (g_devices[i].online && g_devices[i].ip[0] &&
-                (now - g_devices[i].last_seen) >= 8 && (now - s_last_arp_probe[i]) >= 12) {
+                (now - g_devices[i].last_seen) >= 8 && (now - s_last_arp_probe[i]) >= 20) {
                 s_last_arp_probe[i] = now;
                 char pcmd[96];
                 snprintf(pcmd, sizeof(pcmd), "ping -c 1 -W 1 %s >/dev/null 2>&1 &", g_devices[i].ip);
@@ -1307,6 +1307,18 @@ static void read_sys_stats(unsigned long *uptime_s, unsigned long *ram_total_kb,
         }
         *ram_free_kb = mfree + mbuf + mcache;
         fclose(fp);
+        /* Gentle pagecache reclaim before kswapd0 thrashes on 32MB devices */
+        static time_t s_last_drop_cache = 0;
+        time_t now_dc = time(NULL);
+        if (mfree > 0 && mfree < 2048 && (now_dc - s_last_drop_cache) >= 60) {
+            s_last_drop_cache = now_dc;
+            sync();
+            FILE *dc = fopen("/proc/sys/vm/drop_caches", "w");
+            if (dc) {
+                fputs("1\n", dc);
+                fclose(dc);
+            }
+        }
     }
     struct statvfs vfs;
     if (statvfs("/overlay", &vfs) == 0 || statvfs("/", &vfs) == 0) {

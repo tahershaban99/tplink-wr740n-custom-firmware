@@ -519,8 +519,8 @@ int main(void) {
 
         time_t now = time(NULL);
         double dt = difftime(now, last_tick);
-        if (dt >= 3.0 || dt < 0.0) {
-            if (dt < 0.5) dt = 3.0;
+        if (dt >= 5.0 || dt < 0.0) {
+            if (dt < 0.5) dt = 5.0;
             last_tick = now;
             meter_tick(dt);
             meter_write_ram_json();
