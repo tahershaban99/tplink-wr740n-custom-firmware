@@ -1275,15 +1275,49 @@ void meter_tick(double dt_sec) {
 }
 
 static void read_sys_stats(unsigned long *uptime_s, unsigned long *ram_total_kb, unsigned long *ram_free_kb,
-                           double *cpu_load, unsigned long *flash_total_kb, unsigned long *flash_free_kb) {
+                           double *cpu_load, int *cpu_pct, unsigned long *flash_total_kb, unsigned long *flash_free_kb) {
+    static unsigned long long s_prev_tot = 0, s_prev_idl = 0;
+    static int s_last_pct = 0;
     *uptime_s = 0;
     *ram_total_kb = 0;
     *ram_free_kb = 0;
     *cpu_load = 0.0;
+    *cpu_pct = s_last_pct;
     *flash_total_kb = 0;
     *flash_free_kb = 0;
 
-    FILE *fp = fopen("/proc/uptime", "r");
+    FILE *fp = fopen("/proc/stat", "r");
+    if (fp) {
+        char sline[160];
+        if (fgets(sline, sizeof(sline), fp)) {
+            unsigned long long u = 0, n = 0, s = 0, id = 0, io = 0, ir = 0, si = 0, st = 0;
+            if (sscanf(sline, "cpu %llu %llu %llu %llu %llu %llu %llu %llu",
+                       &u, &n, &s, &id, &io, &ir, &si, &st) >= 4) {
+                unsigned long long idl = id + io;
+                unsigned long long tot = u + n + s + id + io + ir + si + st;
+                if (s_prev_tot == 0 || tot < s_prev_tot) {
+                    s_prev_tot = tot;
+                    s_prev_idl = idl;
+                } else {
+                    unsigned long long dt = tot - s_prev_tot;
+                    if (dt >= 25) {
+                        unsigned long long di = (idl >= s_prev_idl) ? (idl - s_prev_idl) : 0;
+                        unsigned long long busy = (dt > di) ? (dt - di) : 0;
+                        int pct = (int)((busy * 100ULL + dt / 2ULL) / dt);
+                        if (pct < 0) pct = 0;
+                        if (pct > 100) pct = 100;
+                        s_last_pct = pct;
+                        *cpu_pct = pct;
+                        s_prev_tot = tot;
+                        s_prev_idl = idl;
+                    }
+                }
+            }
+        }
+        fclose(fp);
+    }
+
+    fp = fopen("/proc/uptime", "r");
     if (fp) {
         double up = 0;
         if (fscanf(fp, "%lf", &up) == 1) *uptime_s = (unsigned long)up;
@@ -1330,7 +1364,8 @@ static void read_sys_stats(unsigned long *uptime_s, unsigned long *ram_total_kb,
 void meter_write_ram_json(void) {
     unsigned long uptime_s = 0, ram_tot = 0, ram_free = 0, flash_tot = 0, flash_free = 0;
     double cpu_load = 0.0;
-    read_sys_stats(&uptime_s, &ram_tot, &ram_free, &cpu_load, &flash_tot, &flash_free);
+    int cpu_pct = 0;
+    read_sys_stats(&uptime_s, &ram_tot, &ram_free, &cpu_load, &cpu_pct, &flash_tot, &flash_free);
     time_t now = time(NULL);
 
     char tmp[128];
@@ -1383,6 +1418,7 @@ void meter_write_ram_json(void) {
         fprintf(fp, "  \"ram_total_kb\": %lu,\n", ram_tot);
         fprintf(fp, "  \"ram_free_kb\": %lu,\n", ram_free);
         fprintf(fp, "  \"cpu_load\": %.2f,\n", cpu_load);
+        fprintf(fp, "  \"cpu_pct\": %d,\n", cpu_pct);
         fprintf(fp, "  \"flash_total_kb\": %lu,\n", flash_tot);
         fprintf(fp, "  \"flash_free_kb\": %lu,\n", flash_free);
         fprintf(fp, "  \"observer_mode\": %s,\n", g_config.observer_mode_enabled ? "true" : "false");

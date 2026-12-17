@@ -189,10 +189,11 @@ body{
 .gauge-wrap{background:var(--bg-sub);border:1px solid var(--brd);border-radius:var(--r-sm);padding:9px 11px;margin-bottom:10px}
 .gauge-top{display:flex;justify-content:space-between;align-items:center;font-size:calc(11px * var(--fs-k,1));margin-bottom:6px}
 .gauge-track{position:relative;height:12px;border-radius:4px;background:var(--surf-2);border:1px solid var(--brd);overflow:hidden}
-.gauge-fill{height:100%;background:linear-gradient(90deg,var(--ok),var(--pri));transition:width .35s ease}
+.gauge-fill{height:100%;background:linear-gradient(270deg,var(--ok),var(--pri));transition:width .35s ease}
 .gauge-up-fill{position:absolute;top:0;right:0;height:3px;background:var(--acc);transition:width .35s ease}
 .gauge-needle{position:absolute;top:-1px;bottom:-1px;width:2px;background:var(--txt);box-shadow:0 0 0 1px var(--bg);transition:right .35s ease}
-.gauge-ticks{display:flex;justify-content:space-between;font-size:calc(10px * var(--fs-k,1));color:var(--muted);margin-top:4px;direction:ltr}
+.gauge-ticks{display:flex;justify-content:space-between;font-size:calc(10px * var(--fs-k,1));color:var(--muted);margin-top:4px;direction:rtl}
+.gauge-ticks span{direction:ltr}
 
 .quota-hero{display:flex;align-items:center;gap:13px;margin-bottom:10px}
 .ring-box{position:relative;width:82px;height:82px;flex-shrink:0}
@@ -260,6 +261,10 @@ body{
 .dash-kpis .stat-val{font-size:calc(14.5px * var(--fs-k,1));line-height:1.25}
 .dash-kpis .stat-sub{font-size:calc(10px * var(--fs-k,1));margin-top:2px}
 .dash-kpis .bar{width:100%;height:4px;margin-top:4px}
+.kpi-split{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;width:100%;margin-top:5px;padding-top:5px;border-top:1px solid var(--brd)}
+.kpi-cell{display:flex;flex-direction:column;align-items:center;line-height:1.2}
+.kpi-cell small{font-size:calc(9.5px * var(--fs-k,1));color:var(--muted)}
+.kpi-cell b{font-size:calc(11px * var(--fs-k,1));font-weight:700;margin-top:1px}
 /* TABLES & DEVICE CARDS */
 .tbl-wrap{overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-size:calc(11px * var(--fs-k,1))}
@@ -511,6 +516,10 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
             <div class="bar" id="ovRamBar"><i style="width:0%"></i></div>
           </div>
           <div class="res-row">
+            <div class="res-lbl"><span>استهلاك المعالج الفعلي (CPU)</span><strong class="num" id="ovCpuRealTxt">-</strong></div>
+            <div class="bar ok" id="ovCpuRealBar"><i style="width:0%"></i></div>
+          </div>
+          <div class="res-row">
             <div class="res-lbl"><span>حمل المعالج (CPU Load)</span><strong id="ovCpuTxt">-</strong></div>
             <div class="bar ok" id="ovCpuBar"><i style="width:0%"></i></div>
           </div>
@@ -587,8 +596,12 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
         <div class="card">
           <div class="stat-lbl">المعالج والرام</div>
           <div class="stat-val num" id="sRam">-</div>
-          <div class="stat-sub">CPU: <span class="num" id="sCpu">-</span> • رام: <span class="num" id="sRamFree">-</span> • فلاش: <span class="num" id="sFlashFree">-</span></div>
           <div class="bar" id="sRamBar"><i style="width:0%"></i></div>
+          <div class="kpi-split">
+            <div class="kpi-cell"><small>المعالج</small><b class="num" id="sCpu">-</b></div>
+            <div class="kpi-cell"><small>رام متاح</small><b class="num" id="sRamFree">-</b></div>
+            <div class="kpi-cell"><small>فلاش متاح</small><b class="num" id="sFlashFree">-</b></div>
+          </div>
         </div>
         <div class="card">
           <div class="stat-lbl">الاتصال والوايفاي</div>
@@ -1214,8 +1227,13 @@ function openLoginModal(){
 }
 function closeLoginModal(){ $('loginModal').classList.remove('open'); }
 function handleAuthClick(){ if(isAdmin) doLogout(); else openLoginModal(); }
-function stopPoll(){ if(pollTimer){ clearInterval(pollTimer); pollTimer = null; } }
-function startPoll(){ if(!pollTimer) pollTimer = setInterval(poll, 3000); }
+let pollWanted = false;
+function stopPoll(){ pollWanted = false; if(pollTimer){ clearInterval(pollTimer); pollTimer = null; } }
+function startPoll(){ pollWanted = true; if(!pollTimer && !document.hidden) pollTimer = setInterval(poll, 5000); }
+document.addEventListener('visibilitychange', ()=>{
+  if(document.hidden){ if(pollTimer){ clearInterval(pollTimer); pollTimer = null; } }
+  else if(pollWanted && !pollTimer){ poll(); pollTimer = setInterval(poll, 5000); }
+});
 
 async function api(act, body){
   const opt = body!==undefined ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {method:'GET'};
@@ -1262,7 +1280,7 @@ async function doLogout(){
   try{ await fetch('/cgi-bin/api?action=logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}); }catch(e){}
   isAdmin = false; formInit = false; alertsInit = false; fzLoaded = false; updateAuthBtn();
   if(observerMode){ await poll(); toast('تم الخروج إلى وضع المراقبة'); }
-  else showLogin();
+  else { stopPoll(); showLogin(); }
 }
 
 async function poll(){
@@ -1350,11 +1368,13 @@ function render(){
   $('sOffline').textContent=Math.max(0,S.devices.length-onlineCnt);
   const rt=S.ram_total_kb||0, rf=S.ram_free_kb||0, ru=Math.max(0,rt-rf), rPct=rt>0?Math.min(100,(ru*100)/rt):0;
   const cl=S.cpu_load||0, cPct=Math.min(100,Math.round(cl*100));
+  const realCpu=(S.cpu_pct!==undefined&&S.cpu_pct!==null)?Math.min(100,Math.max(0,Math.round(S.cpu_pct))):cPct;
   $('sRam').textContent=rt?((ru/1024).toFixed(1)+' / '+(rt/1024).toFixed(1)+' MB'):'-';
   $('sRamFree').textContent=rt?((rf/1024).toFixed(1)+' MB'):'-';
   const ff=S.flash_free_kb||0, ft=S.flash_total_kb||0;
   if($('sFlashFree')){ $('sFlashFree').textContent=ft?(ff+' KB'):'-'; $('sFlashFree').style.color=(ft>0&&ff<=40)?'var(--err)':''; }
-  $('sCpu').textContent=cl.toFixed(2)+' ('+cPct+'%)';
+  $('sCpu').textContent=realCpu+'%';
+  $('sCpu').style.color=realCpu>85?'var(--err)':realCpu>65?'var(--warn)':'var(--ok)';
   $('sRamBar').className='bar '+(rPct>85?'err':rPct>70?'warn':'ok');
   $('sRamBar').firstChild.style.width=rPct.toFixed(1)+'%';
   const chN=parseInt(S.wifi_channel,10);
@@ -1511,10 +1531,13 @@ function updateOverview(td, tu, used, mq, onlineCnt){
   $('ovRamBar').className='bar '+(ramUsedPct>85?'err':ramUsedPct>70?'warn':'');
   $('ovRamBar').firstChild.style.width=ramUsedPct.toFixed(1)+'%';
 
-  const cl=S.cpu_load||0, cpuPct=Math.min(100,Math.round(cl*100));
-  $('ovCpuTxt').textContent=cl.toFixed(2)+' ('+cpuPct+'%)';
-  $('ovCpuBar').className='bar '+(cpuPct>85?'err':cpuPct>65?'warn':'ok');
-  $('ovCpuBar').firstChild.style.width=cpuPct+'%';
+  const cl=S.cpu_load||0, cPct=Math.min(100,Math.round(cl*100));
+  const realCpu=(S.cpu_pct!==undefined&&S.cpu_pct!==null)?Math.min(100,Math.max(0,Math.round(S.cpu_pct))):cPct;
+  if($('ovCpuRealTxt'))$('ovCpuRealTxt').textContent=realCpu+'%';
+  if($('ovCpuRealBar')){$('ovCpuRealBar').className='bar '+(realCpu>85?'err':realCpu>65?'warn':'ok');$('ovCpuRealBar').firstChild.style.width=realCpu+'%';}
+  $('ovCpuTxt').textContent=cl.toFixed(2)+' ('+cPct+'%)';
+  $('ovCpuBar').className='bar '+(cPct>85?'err':cPct>65?'warn':'ok');
+  $('ovCpuBar').firstChild.style.width=cPct+'%';
 
   const ft=S.flash_total_kb||0, ff=S.flash_free_kb||0, fu=Math.max(0,ft-ff);
   const flPct=ft>0?Math.min(100,(fu*100)/ft):0;
