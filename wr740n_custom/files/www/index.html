@@ -279,13 +279,17 @@ tr.blocked{opacity:.72}tr.vip{background:var(--pri-soft)}
 .ov-rank{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:5px;font-size:calc(10.5px * var(--fs-k,1));font-weight:700;background:var(--surf-2);border:1px solid var(--brd);color:var(--muted)}
 .ov-rank.top1{background:var(--pri);color:var(--pri-fg);border-color:var(--pri)}
 .ov-rank.top2{background:var(--pri-soft);color:var(--pri);border-color:var(--pri)}
-.ov-daily-tbl{width:100%;max-width:820px}
+.ov-daily-card{width:100%;max-width:820px;margin-top:12px}
+.ov-daily-sum{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-bottom:10px}
+.ov-daily-sum .kv{padding:6px 8px}
+.ov-daily-tbl{width:100%}
 .ov-daily-tbl th,.ov-daily-tbl td{text-align:right;padding:5px 8px}
 .ov-daily-tbl tbody tr:hover td{background:var(--surf-2)}
 .ov-col-today{width:130px;min-width:120px;max-width:140px}
 .ov-mob-rank{display:none}
 @media (max-width:720px){
-  .ov-daily-tbl{max-width:100%;font-size:calc(10.5px * var(--fs-k,1))}
+  .ov-daily-sum{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
+  .ov-daily-tbl{font-size:calc(10.5px * var(--fs-k,1))}
   .ov-daily-tbl th,.ov-daily-tbl td{padding:5px 4px}
   .ov-col-sec,.ov-dev-ip{display:none}
   .ov-col-today{width:112px;min-width:105px;max-width:124px}
@@ -585,7 +589,7 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
       </div>
 
       <!-- DAILY DEVICE USAGE (TODAY & YESTERDAY) -->
-      <div class="card" style="margin-top:12px">
+      <div class="card ov-daily-card">
         <div class="sec-h">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <h2>📊 سحب الأجهزة (اليوم والأمس)</h2>
@@ -597,7 +601,7 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
             <button class="btn sm" id="ovDailyAllBtn" type="button" onclick="toggleOvDailyAll()">عرض الكل</button>
           </div>
         </div>
-        <div class="kv-list" style="grid-template-columns:repeat(auto-fit,minmax(165px,1fr));margin-bottom:10px">
+        <div class="ov-daily-sum">
           <div class="kv">
             <small>إجمالي سحب اليوم (من 12:00 ص)</small>
             <div style="display:flex;align-items:baseline;justify-content:space-between;gap:6px">
