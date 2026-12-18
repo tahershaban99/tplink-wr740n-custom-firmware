@@ -8,6 +8,7 @@ PROG=/usr/sbin/rmeterd
 
 start_service() {
     mkdir -p /etc/rmeter /tmp/rmeter
+    ln -sf /tmp/rmeter/fast.json /www/fast.json 2>/dev/null || true
     rm -f /tmp/fw_ota.bin 2>/dev/null || true
     # Keep conntrack & VM reserves bounded on 32MB RAM devices
     sysctl -w net.netfilter.nf_conntrack_max=2048 >/dev/null 2>&1 || true

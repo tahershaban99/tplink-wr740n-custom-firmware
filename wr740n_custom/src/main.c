@@ -423,6 +423,12 @@ static void process_ctrl_json(const char *req, char *resp, size_t resp_sz) {
         json_escape(err, eerr, sizeof(eerr));
         snprintf(resp, resp_sz, "{\"ok\":%s,\"text\":\"%s\",\"msg\":\"%s\"}",
                  ok ? "true" : "false", et, ok ? "تم جلب الذكر وإضافته للبطاقات" : eerr);
+    } else if (strcmp(action, "live_boost") == 0) {
+        uint64_t en = 0;
+        json_get_u64(req, "enable", &en);
+        g_live_boost_until = en ? (time(NULL) + 180) : 0;
+        meter_fast_tick();
+        snprintf(resp, resp_sz, "{\"ok\":true,\"live\":%s}", en ? "true" : "false");
     } else if (strcmp(action, "fazakkir_test") == 0) {
         uint64_t kind = 0;
         json_get_u64(req, "kind", &kind);
@@ -490,7 +496,9 @@ int main(void) {
     signal(SIGPIPE, SIG_IGN);
 
     meter_init();
+    if (symlink(RMETER_FAST_RAM, "/www/fast.json") != 0) {}
     meter_write_ram_json();
+    meter_fast_tick();
     telegram_init();
     fazakkir_init();
 
@@ -509,6 +517,7 @@ int main(void) {
     pthread_attr_destroy(&fz_attr);
 
     time_t last_tick = time(NULL);
+    time_t last_fast = last_tick;
     time_t last_save = last_tick;
     int last_reboot_day = -1;
     bool reboot_triggered = false;
@@ -518,12 +527,17 @@ int main(void) {
         clock_gettime(CLOCK_MONOTONIC, &t_start);
 
         time_t now = time(NULL);
+        double tick_iv = (g_live_boost_until > now) ? 2.0 : 5.0;
         double dt = difftime(now, last_tick);
-        if (dt >= 5.0 || dt < 0.0) {
-            if (dt < 0.5) dt = 5.0;
+        if (dt >= tick_iv || dt < 0.0) {
+            if (dt < 0.5) dt = tick_iv;
             last_tick = now;
             meter_tick(dt);
             meter_write_ram_json();
+        }
+        if (now != last_fast) {
+            last_fast = now;
+            meter_fast_tick();
         }
 
         if (g_flash_dirty && (now - last_save >= 180)) {

@@ -26,6 +26,13 @@ int32_t g_reboot_countdown = -1;
 bool g_fw_dirty = true;
 bool g_tc_dirty = true;
 bool g_flash_dirty = false;
+volatile time_t g_live_boost_until = 0;
+
+static bool s_fast_init = false;
+static char s_fast_if[32] = "";
+static uint64_t s_fast_rx = 0, s_fast_tx = 0, s_fast_ns = 0;
+static uint32_t s_fast_dn_bps = 0, s_fast_up_bps = 0;
+static time_t s_last_full_disc = 0;
 
 static uint64_t s_prev_wan_rx = 0;
 static uint64_t s_prev_wan_tx = 0;
@@ -804,6 +811,12 @@ void meter_init(void) {
     mkdir("/tmp/rmeter", 0755);
     mkdir("/etc/rmeter", 0755);
     s_wan_init = false;
+    s_fast_init = false;
+    s_fast_if[0] = '\0';
+    s_fast_dn_bps = 0;
+    s_fast_up_bps = 0;
+    s_last_full_disc = 0;
+    g_live_boost_until = 0;
     s_wan_cnt_init = false;
     s_wan_cnt_if[0] = '\0';
     s_wan_rem = 0;
@@ -1026,7 +1039,11 @@ void meter_tick(double dt_sec) {
 
     pthread_mutex_lock(&g_lock);
 
-    discover_clients(now);
+    /* During 2s Live Boost ticks, throttle heavy ip-neigh/iwinfo scans to once every 5s */
+    if (g_live_boost_until <= now || s_last_full_disc == 0 || (now - s_last_full_disc) >= 5) {
+        s_last_full_disc = now;
+        discover_clients(now);
+    }
     fw_ensure_device_rules(g_devices, g_device_count);
 
     /* Snapshot previous per-device bytes */
@@ -1390,6 +1407,85 @@ static void read_sys_stats(unsigned long *uptime_s, unsigned long *ram_total_kb,
     }
 }
 
+void meter_fast_tick(void) {
+    char wan_if[32];
+    int tz_h = 2;
+    uint32_t fb_dn = 0, fb_up = 0;
+    pthread_mutex_lock(&g_lock);
+    snprintf(wan_if, sizeof(wan_if), "%s", g_wan_if);
+    tz_h = g_config.auto_reboot_tz;
+    fb_dn = g_total_down_bps;
+    fb_up = g_total_up_bps;
+    pthread_mutex_unlock(&g_lock);
+
+    char p_rx[96], p_tx[96];
+    snprintf(p_rx, sizeof(p_rx), "/sys/class/net/%s/statistics/rx_bytes", wan_if);
+    snprintf(p_tx, sizeof(p_tx), "/sys/class/net/%s/statistics/tx_bytes", wan_if);
+    uint64_t rx = 0, tx = 0;
+    if (wan_if[0] && read_sys_u64(p_rx, &rx) && read_sys_u64(p_tx, &tx)) {
+        uint64_t now_ns = monotonic_ns();
+        if (!s_fast_init || strcmp(wan_if, s_fast_if) != 0 || rx < s_fast_rx || tx < s_fast_tx) {
+            snprintf(s_fast_if, sizeof(s_fast_if), "%s", wan_if);
+            s_fast_rx = rx;
+            s_fast_tx = tx;
+            s_fast_ns = now_ns;
+            s_fast_dn_bps = fb_dn;
+            s_fast_up_bps = fb_up;
+            s_fast_init = true;
+        } else if (now_ns > s_fast_ns) {
+            double dt = (double)(now_ns - s_fast_ns) / 1e9;
+            if (dt >= 0.25) {
+                uint32_t idn = calc_clamped_bps(rx - s_fast_rx, dt);
+                uint32_t iup = calc_clamped_bps(tx - s_fast_tx, dt);
+                s_fast_dn_bps = (idn == 0 && s_fast_dn_bps < 8000)
+                                    ? 0
+                                    : (uint32_t)(((uint64_t)s_fast_dn_bps * 3ULL + (uint64_t)idn * 7ULL) / 10ULL);
+                s_fast_up_bps = (iup == 0 && s_fast_up_bps < 8000)
+                                    ? 0
+                                    : (uint32_t)(((uint64_t)s_fast_up_bps * 3ULL + (uint64_t)iup * 7ULL) / 10ULL);
+                s_fast_rx = rx;
+                s_fast_tx = tx;
+                s_fast_ns = now_ns;
+            }
+        }
+    } else {
+        s_fast_dn_bps = fb_dn;
+        s_fast_up_bps = fb_up;
+    }
+
+    unsigned long up_s = 0, ram_tot = 0, ram_free = 0, fl_tot = 0, fl_free = 0;
+    double cpu_load = 0.0;
+    int cpu_pct = 0;
+    read_sys_stats(&up_s, &ram_tot, &ram_free, &cpu_load, &cpu_pct, &fl_tot, &fl_free);
+    time_t now = time(NULL);
+    bool time_ok = false;
+    char rtime_str[32] = "";
+    time_t local_t = now + (time_t)tz_h * 3600;
+    struct tm tm_val;
+    if (gmtime_r(&local_t, &tm_val) && tm_val.tm_year + 1900 >= 2024) {
+        time_ok = true;
+        snprintf(rtime_str, sizeof(rtime_str), "%04d-%02d-%02d %02d:%02d:%02d",
+                 tm_val.tm_year + 1900, tm_val.tm_mon + 1, tm_val.tm_mday,
+                 tm_val.tm_hour, tm_val.tm_min, tm_val.tm_sec);
+    }
+
+    char tmp[128];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", RMETER_FAST_RAM);
+    FILE *fp = fopen(tmp, "w");
+    if (fp) {
+        fprintf(fp,
+                "{\"ok\":true,\"up\":%lu,\"wan_up\":%lu,\"dn_bps\":%u,\"up_bps\":%u,"
+                "\"cpu_pct\":%d,\"cpu_load\":%.2f,\"ram_tot\":%lu,\"ram_free\":%lu,"
+                "\"fl_tot\":%lu,\"fl_free\":%lu,\"live\":%s,\"time_ok\":%s,\"rtime\":\"%s\"}\n",
+                up_s, get_wan_uptime_s(), (unsigned)s_fast_dn_bps, (unsigned)s_fast_up_bps,
+                cpu_pct, cpu_load, ram_tot, ram_free, fl_tot, fl_free,
+                (g_live_boost_until > now) ? "true" : "false",
+                time_ok ? "true" : "false", rtime_str);
+        fclose(fp);
+        rename(tmp, RMETER_FAST_RAM);
+    }
+}
+
 void meter_write_ram_json(void) {
     unsigned long uptime_s = 0, ram_tot = 0, ram_free = 0, flash_tot = 0, flash_free = 0;
     double cpu_load = 0.0;
@@ -1448,6 +1544,7 @@ void meter_write_ram_json(void) {
         fprintf(fp, "  \"ram_free_kb\": %lu,\n", ram_free);
         fprintf(fp, "  \"cpu_load\": %.2f,\n", cpu_load);
         fprintf(fp, "  \"cpu_pct\": %d,\n", cpu_pct);
+        fprintf(fp, "  \"live_boost\": %s,\n", (g_live_boost_until > now) ? "true" : "false");
         fprintf(fp, "  \"flash_total_kb\": %lu,\n", flash_tot);
         fprintf(fp, "  \"flash_free_kb\": %lu,\n", flash_free);
         fprintf(fp, "  \"observer_mode\": %s,\n", g_config.observer_mode_enabled ? "true" : "false");

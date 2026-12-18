@@ -55,6 +55,7 @@ cp "$PROJ/files/etc/uci-defaults/99-rmeter-setup" "$STAGE/etc/uci-defaults/99-rm
 cp "$PROJ/files/etc/config/uhttpd" "$STAGE/etc/config/uhttpd"
 cp "$PROJ/files/etc/rmeter/tg_ca.pem" "$STAGE/etc/rmeter/tg_ca.pem"
 cp "$PROJ/files/www/index.html" "$STAGE/www/index.html"
+ln -sf /tmp/rmeter/fast.json "$STAGE/www/fast.json"
 python3 - <<'PY' "$STAGE/www/index.html"
 import re, sys
 p = sys.argv[1]

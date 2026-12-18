@@ -19,11 +19,13 @@ extern int32_t g_reboot_countdown;
 extern bool g_fw_dirty;
 extern bool g_tc_dirty;
 extern bool g_flash_dirty;
+extern volatile time_t g_live_boost_until;
 
 void meter_init(void);
 void meter_load_all(void);
 bool meter_save_all(void);
 void meter_tick(double dt_sec);
+void meter_fast_tick(void);
 void meter_write_ram_json(void);
 
 uint64_t meter_scaled_bytes(uint64_t raw);

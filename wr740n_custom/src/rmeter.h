@@ -12,6 +12,7 @@
 #define RMETER_MAX_TG_QUOTAS   24
 
 #define RMETER_STATE_RAM       "/tmp/rmeter/state.json"
+#define RMETER_FAST_RAM        "/tmp/rmeter/fast.json"
 #define RMETER_STATE_FLASH     "/etc/rmeter/devices.db"
 #define RMETER_CFG_FLASH       "/etc/rmeter/config.conf"
 #define RMETER_TG_ALERTS_FLASH "/etc/rmeter/tg_alerts.conf"

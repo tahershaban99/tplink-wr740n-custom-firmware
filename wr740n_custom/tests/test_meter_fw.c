@@ -1028,6 +1028,42 @@ static void test_dhcp_lease_and_neigh_conflict_no_rebuild_storm(void) {
     printf("[PASS] test_dhcp_lease_and_neigh_conflict_no_rebuild_storm\n");
 }
 
+static void test_fast_tick_and_live_boost_no_byte_interference(void) {
+    system("rm -rf /tmp/rmeter_test_fw_flash && mkdir -p /tmp/rmeter_test_fw_flash /tmp/rmeter");
+    meter_init();
+    snprintf(g_wan_if, sizeof(g_wan_if), "eth1");
+    snprintf(g_lan_if, sizeof(g_lan_if), "br-lan");
+
+    s_mock_rx = 100000ULL;
+    s_mock_tx = 50000ULL;
+    meter_tick(5.0);
+    assert(meter_total_used_bytes() == 0ULL);
+
+    /* Interleaved 1s meter_fast_tick() calls MUST NOT steal or double-count WAN quota bytes */
+    g_live_boost_until = time(NULL) + 120;
+    s_cmd_cnt = 0;
+    s_mock_rx = 350000ULL;
+    s_mock_tx = 150000ULL;
+    meter_fast_tick();
+    assert(s_cmd_cnt == 0); /* zero system() forks inside meter_fast_tick */
+
+    FILE *fp = __real_fopen(RMETER_FAST_RAM, "r");
+    assert(fp != NULL);
+    char fbuf[512] = {0};
+    size_t n = fread(fbuf, 1, sizeof(fbuf) - 1, fp);
+    fclose(fp);
+    assert(n > 0);
+    assert(strstr(fbuf, "\"ok\":true") != NULL);
+    assert(strstr(fbuf, "\"live\":true") != NULL);
+    assert(strstr(fbuf, "\"cpu_pct\":") != NULL);
+
+    /* Next meter_tick still accounts full delta (350k-100k + 150k-50k = 350,000 bytes) */
+    meter_tick(2.0);
+    assert(meter_total_used_bytes() == 350000ULL);
+    g_live_boost_until = 0;
+    printf("[PASS] test_fast_tick_and_live_boost_no_byte_interference\n");
+}
+
 int main(void) {
     test_htb_global_and_headroom();
     test_ipt_ip_reuse_and_no_fork_storm();
@@ -1042,6 +1078,7 @@ int main(void) {
     test_hierarchical_vip_htb_and_udp_length();
     test_tc_rebuild_on_quota_unblock_and_ip_reassignment();
     test_dhcp_lease_and_neigh_conflict_no_rebuild_storm();
+    test_fast_tick_and_live_boost_no_byte_interference();
     printf("ALL test_meter_fw PASSED!\n");
     return 0;
 }
