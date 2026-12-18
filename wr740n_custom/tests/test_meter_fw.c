@@ -37,6 +37,7 @@ static char s_ul_ips[16][32];
 static uint64_t s_ul_bytes[16];
 static int s_ul_cnt = 0;
 static const char *s_mock_neigh = NULL;
+static const char *s_mock_leases = NULL;
 
 static bool list_has_ip(char ips[][32], int cnt, const char *ip) {
     for (int i = 0; i < cnt; i++) {
@@ -213,6 +214,12 @@ FILE *__wrap_fopen(const char *path, const char *mode) {
     if (path && strcmp(path, "/proc/net/arp") == 0 && s_mock_arp) {
         FILE *f = tmpfile();
         fprintf(f, "IP address       HW type     Flags       HW address            Mask     Device\n%s", s_mock_arp);
+        rewind(f);
+        return f;
+    }
+    if (path && strcmp(path, "/tmp/dhcp.leases") == 0 && s_mock_leases) {
+        FILE *f = tmpfile();
+        fputs(s_mock_leases, f);
         rewind(f);
         return f;
     }
@@ -964,6 +971,63 @@ static void test_fazakkir_ampm_offset_sunrise_and_sync_recovery(void) {
     printf("[PASS] test_fazakkir_ampm_offset_sunrise_and_sync_recovery\n");
 }
 
+static void test_dhcp_lease_and_neigh_conflict_no_rebuild_storm(void) {
+    system("rm -rf /tmp/rmeter_test_fw_flash && mkdir -p /tmp/rmeter_test_fw_flash");
+    meter_init();
+    snprintf(g_wan_if, sizeof(g_wan_if), "eth1");
+    snprintf(g_lan_if, sizeof(g_lan_if), "br-lan");
+
+    /* Old randomized MAC holds unexpired DHCP lease for 5.5.5.43, while new MAC is live REACHABLE on 5.5.5.43 */
+    s_mock_leases = "1799999999 d2:ce:9e:25:eb:3e 5.5.5.43 Tab-A7 *\n";
+    s_mock_neigh  = "5.5.5.43 lladdr ca:3a:bb:fb:3f:ec REACHABLE\n"
+                    "5.5.5.43 lladdr 12:34:56:78:9a:bc STALE\n";
+
+    g_fw_dirty = true;
+    g_tc_dirty = true;
+    meter_tick(5.0);
+
+    int live_idx = meter_find_by_mac("CA:3A:BB:FB:3F:EC");
+    int old_idx  = meter_find_by_mac("D2:CE:9E:25:EB:3E");
+    assert(live_idx >= 0 && old_idx >= 0);
+    assert(strcmp(g_devices[live_idx].ip, "5.5.5.43") == 0);
+    assert(g_devices[old_idx].ip[0] == '\0');
+    assert(g_devices[live_idx].online == true);
+    time_t orig_conn = g_devices[live_idx].connected_at;
+    assert(orig_conn > 0);
+
+    /* Root HTB class 1:1 must carry explicit quantum to silence kernel HTB quantum warnings */
+    g_devices[live_idx].cap_down_kbps = 3000;
+    g_tc_dirty = true;
+    s_cmd_cnt = 0;
+    meter_tick(5.0);
+    bool root_has_quantum = false;
+    for (int i = 0; i < s_cmd_cnt; i++) {
+        if (strstr(s_cmds[i], "classid 1:1 htb") && strstr(s_cmds[i], "quantum ")) {
+            root_has_quantum = true;
+        }
+    }
+    assert(root_has_quantum);
+
+    /* Subsequent 5s ticks with the same lease/neigh conflict MUST NOT trigger fw or tc rebuilds */
+    g_devices[live_idx].cap_down_kbps = 0;
+    g_tc_dirty = false;
+    g_fw_dirty = false;
+    s_cmd_cnt = 0;
+    meter_tick(5.0);
+    meter_tick(5.0);
+    for (int i = 0; i < s_cmd_cnt; i++) {
+        assert(strstr(s_cmds[i], "tc qdisc") == NULL);
+        assert(strstr(s_cmds[i], "iptables -F RMETER_BLK") == NULL);
+        assert(strstr(s_cmds[i], "iptables -t mangle -F RMETER_VIP") == NULL);
+    }
+    assert(strcmp(g_devices[live_idx].ip, "5.5.5.43") == 0);
+    assert(g_devices[live_idx].connected_at == orig_conn);
+
+    s_mock_leases = NULL;
+    s_mock_neigh = NULL;
+    printf("[PASS] test_dhcp_lease_and_neigh_conflict_no_rebuild_storm\n");
+}
+
 int main(void) {
     test_htb_global_and_headroom();
     test_ipt_ip_reuse_and_no_fork_storm();
@@ -977,6 +1041,7 @@ int main(void) {
     test_post_htb_tc_speed_and_fq_codel();
     test_hierarchical_vip_htb_and_udp_length();
     test_tc_rebuild_on_quota_unblock_and_ip_reassignment();
+    test_dhcp_lease_and_neigh_conflict_no_rebuild_storm();
     printf("ALL test_meter_fw PASSED!\n");
     return 0;
 }

@@ -379,6 +379,7 @@ static void apply_dir_htb(rmeter_device_t *devs, int count, const char *ifname,
 
     uint32_t root_burst = calc_htb_burst(root_wire);
     uint32_t def_burst = calc_htb_burst(root_wire);
+    uint32_t root_q = calc_htb_quantum(root_wire);
     uint32_t def_q = calc_htb_quantum(def_rate);
     char cmd[768];
 
@@ -389,10 +390,10 @@ static void apply_dir_htb(rmeter_device_t *devs, int count, const char *ifname,
 
     snprintf(cmd, sizeof(cmd),
              "tc qdisc add dev %s root handle %d: htb default 999 r2q 10 2>/dev/null && "
-             "tc class add dev %s parent %d: classid %d:1 htb rate %ukbit ceil %ukbit burst %u cburst %u && "
+             "tc class add dev %s parent %d: classid %d:1 htb rate %ukbit ceil %ukbit burst %u cburst %u quantum %u && "
              "tc class add dev %s parent %d:1 classid %d:999 htb rate %ukbit ceil %ukbit burst %u cburst %u quantum %u prio 5",
              ifname, major,
-             ifname, major, major, root_wire, root_wire, root_burst, root_burst,
+             ifname, major, major, root_wire, root_wire, root_burst, root_burst, root_q,
              ifname, major, major, def_rate, root_wire, def_burst, root_burst, def_q);
     if (run_cmd(cmd) != 0) return;
 

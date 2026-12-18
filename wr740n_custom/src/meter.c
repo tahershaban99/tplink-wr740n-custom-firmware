@@ -172,8 +172,7 @@ static bool is_ipv4_str(const char *ip) {
     unsigned int a = 0, b = 0, c = 0, d = 0;
     char extra = 0;
     if (sscanf(ip, "%u.%u.%u.%u%c", &a, &b, &c, &d, &extra) != 4) return false;
-    if (a > 255 || b > 255 || c > 255 || d > 255) return false;
-    return (a | b | c | d) != 0;
+    return (a >= 1 && a <= 254 && b <= 255 && c <= 255 && d >= 1 && d <= 254);
 }
 
 static pthread_mutex_t s_save_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -204,7 +203,7 @@ static int find_evictable_device(void) {
     return best;
 }
 
-static int ensure_device(const char *mac, const char *ip, const char *hostname) {
+static int ensure_device(const char *mac, const char *ip, const char *hostname, bool authoritative_ip) {
     char m[18];
     norm_mac(mac, m, sizeof(m));
     if (strlen(m) != 17 || strcmp(m, "00:00:00:00:00:00") == 0) return -1;
@@ -247,16 +246,23 @@ static int ensure_device(const char *mac, const char *ip, const char *hostname) 
         g_tc_dirty = true;
     }
     if (is_ipv4_str(ip) && strcmp(g_devices[idx].ip, ip) != 0) {
+        bool other_holds_ip = false;
         for (int i = 0; i < g_device_count; i++) {
             if (i != idx && strcmp(g_devices[i].ip, ip) == 0) {
-                g_devices[i].ip[0] = '\0';
-                g_devices[i].online = false;
-                g_devices[i].connected_at = 0;
+                if (authoritative_ip) {
+                    g_devices[i].ip[0] = '\0';
+                    g_devices[i].online = false;
+                    g_devices[i].connected_at = 0;
+                } else {
+                    other_holds_ip = true;
+                }
             }
         }
-        snprintf(g_devices[idx].ip, sizeof(g_devices[idx].ip), "%s", ip);
-        g_fw_dirty = true;
-        g_tc_dirty = true;
+        if (!other_holds_ip) {
+            snprintf(g_devices[idx].ip, sizeof(g_devices[idx].ip), "%s", ip);
+            g_fw_dirty = true;
+            g_tc_dirty = true;
+        }
     }
     if (hostname && hostname[0] && strcmp(hostname, "*") != 0 && g_devices[idx].name[0] == '\0') {
         snprintf(g_devices[idx].name, sizeof(g_devices[idx].name), "%s", hostname);
@@ -851,6 +857,15 @@ static time_t s_last_arp_probe[RMETER_MAX_DEVICES];
 static time_t s_wifi_left_at[RMETER_MAX_DEVICES];
 
 static void discover_clients(time_t now) {
+    bool was_fw = g_fw_dirty, was_tc = g_tc_dirty;
+    int prev_cnt = g_device_count;
+    char prev_macs[RMETER_MAX_DEVICES][18];
+    char prev_ips[RMETER_MAX_DEVICES][16];
+    for (int i = 0; i < prev_cnt && i < RMETER_MAX_DEVICES; i++) {
+        snprintf(prev_macs[i], sizeof(prev_macs[i]), "%s", g_devices[i].mac);
+        snprintf(prev_ips[i], sizeof(prev_ips[i]), "%s", g_devices[i].ip);
+    }
+
     s_iw_ok = false;
     memset(s_wifi_seen, 0, sizeof(s_wifi_seen));
     memset(s_lan_neigh_seen, 0, sizeof(s_lan_neigh_seen));
@@ -863,7 +878,7 @@ static void discover_clients(time_t now) {
             long long exp = 0;
             char mac[32] = {0}, ip[32] = {0}, name[64] = {0};
             if (sscanf(line, "%lld %31s %31s %63s", &exp, mac, ip, name) >= 3) {
-                ensure_device(mac, ip, name);
+                ensure_device(mac, ip, name, false);
             }
         }
         fclose(fp);
@@ -888,14 +903,13 @@ static void discover_clients(time_t now) {
                 tok = strrchr(line, ' ');
             }
             if (tok) sscanf(tok + 1, "%31s", state);
-            int idx = ensure_device(mac, ip, NULL);
-            if (idx >= 0) {
-                if (strcmp(state, "REACHABLE") == 0 || strcmp(state, "PERMANENT") == 0) {
-                    s_lan_neigh_seen[idx] = true;
-                    if (!g_devices[idx].is_wifi) {
-                        if (!g_devices[idx].online || g_devices[idx].connected_at == 0) g_devices[idx].connected_at = now;
-                        g_devices[idx].last_seen = now;
-                    }
+            bool is_live = (strcmp(state, "REACHABLE") == 0 || strcmp(state, "PERMANENT") == 0);
+            int idx = ensure_device(mac, ip, NULL, is_live);
+            if (idx >= 0 && is_live) {
+                s_lan_neigh_seen[idx] = true;
+                if (!g_devices[idx].is_wifi) {
+                    if (!g_devices[idx].online || g_devices[idx].connected_at == 0) g_devices[idx].connected_at = now;
+                    g_devices[idx].last_seen = now;
                 }
             }
         }
@@ -912,7 +926,7 @@ static void discover_clients(time_t now) {
                 char ip[32] = {0}, hw[16] = {0}, flags[16] = {0}, mac[32] = {0}, mask[16] = {0}, dev[32] = {0};
                 if (sscanf(line, "%31s %15s %15s %31s %15s %31s", ip, hw, flags, mac, mask, dev) == 6) {
                     if (strcmp(dev, g_lan_if) == 0 && strcmp(flags, "0x0") != 0) {
-                        int idx = ensure_device(mac, ip, NULL);
+                        int idx = ensure_device(mac, ip, NULL, true);
                         if (idx >= 0) {
                             s_lan_neigh_seen[idx] = true;
                             if (!g_devices[idx].is_wifi) {
@@ -935,7 +949,7 @@ static void discover_clients(time_t now) {
         while (fgets(line, sizeof(line), iw)) {
             char mac[32] = {0};
             if (sscanf(line, "%17s", mac) == 1 && strlen(mac) == 17 && mac[2] == ':') {
-                int idx = ensure_device(mac, NULL, NULL);
+                int idx = ensure_device(mac, NULL, NULL, false);
                 if (idx >= 0) {
                     g_devices[idx].is_wifi = true;
                     s_wifi_seen[idx] = true;
@@ -946,6 +960,21 @@ static void discover_clients(time_t now) {
             }
         }
         pclose(iw);
+    }
+
+    /* Suppress transient intra-tick dirty flags if final MAC/IP table did not actually change */
+    if (!was_fw || !was_tc) {
+        bool changed = (g_device_count != prev_cnt);
+        for (int i = 0; !changed && i < g_device_count && i < RMETER_MAX_DEVICES; i++) {
+            if (strcmp(g_devices[i].mac, prev_macs[i]) != 0 ||
+                strcmp(g_devices[i].ip, prev_ips[i]) != 0) {
+                changed = true;
+            }
+        }
+        if (!changed) {
+            g_fw_dirty = was_fw;
+            g_tc_dirty = was_tc;
+        }
     }
 
     if (now - s_last_wifi_meta >= 15) {
