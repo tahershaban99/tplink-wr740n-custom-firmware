@@ -364,6 +364,7 @@ void meter_load_all(void) {
             else if (strcmp(k, "unassigned_quota_bytes") == 0) g_config.unassigned_quota_bytes = strtoull(v, NULL, 10);
             else if (strcmp(k, "unassigned_down_kbps") == 0) g_config.unassigned_down_kbps = (uint32_t)strtoul(v, NULL, 10);
             else if (strcmp(k, "unassigned_up_kbps") == 0) g_config.unassigned_up_kbps = (uint32_t)strtoul(v, NULL, 10);
+            else if (strcmp(k, "daily_ymd") == 0) g_config.daily_ymd = (uint32_t)strtoul(v, NULL, 10);
         }
         fclose(fp);
     }
@@ -410,9 +411,9 @@ void meter_load_all(void) {
             rmeter_device_t d;
             memset(&d, 0, sizeof(d));
             char *p = line;
-            char *fields[14] = {0};
+            char *fields[16] = {0};
             int nf = 0;
-            while (nf < 14) {
+            while (nf < 16) {
                 fields[nf++] = p;
                 char *sep = strchr(p, '|');
                 if (!sep) break;
@@ -435,6 +436,8 @@ void meter_load_all(void) {
             if (nf > 11) d.alert_flags = (uint16_t)atoi(fields[11]);
             if (nf > 12) snprintf(d.tg_chat_id, sizeof(d.tg_chat_id), "%s", fields[12]);
             if (nf > 13) d.speed_unlocked = (atoi(fields[13]) != 0);
+            if (nf > 14) d.today_bytes = strtoull(fields[14], NULL, 10);
+            if (nf > 15) d.yday_bytes = strtoull(fields[15], NULL, 10);
             g_devices[g_device_count++] = d;
         }
         fclose(fp);
@@ -629,6 +632,7 @@ bool meter_save_all(void) {
             fprintf(fp, "unassigned_quota_bytes=%llu\n", (unsigned long long)snap_cfg->unassigned_quota_bytes);
             fprintf(fp, "unassigned_down_kbps=%u\n", (unsigned)snap_cfg->unassigned_down_kbps);
             fprintf(fp, "unassigned_up_kbps=%u\n", (unsigned)snap_cfg->unassigned_up_kbps);
+            fprintf(fp, "daily_ymd=%u\n", (unsigned)snap_cfg->daily_ymd);
             if (!commit_tmp_file(fp, tmp_cfg, p_cfg)) write_err = true;
         } else {
             write_err = true;
@@ -700,7 +704,7 @@ bool meter_save_all(void) {
     if (fp) {
         for (int i = 0; i < snap_cnt; i++) {
             rmeter_device_t *d = &snap_devs[i];
-            fprintf(fp, "%s|%s|%s|%llu|%llu|%llu|%u|%u|%d|%d|%d|%u|%s|%d\n",
+            fprintf(fp, "%s|%s|%s|%llu|%llu|%llu|%u|%u|%d|%d|%d|%u|%s|%d|%llu|%llu\n",
                     d->mac, d->bound_ip, d->name,
                     (unsigned long long)d->up_bytes,
                     (unsigned long long)d->down_bytes,
@@ -712,7 +716,9 @@ bool meter_save_all(void) {
                     d->gaming_mode ? 1 : 0,
                     (unsigned)d->alert_flags,
                     d->tg_chat_id,
-                    d->speed_unlocked ? 1 : 0);
+                    d->speed_unlocked ? 1 : 0,
+                    (unsigned long long)d->today_bytes,
+                    (unsigned long long)d->yday_bytes);
         }
         if (!commit_tmp_file(fp, tmp_db, p_db)) write_err = true;
     } else {
@@ -1033,11 +1039,47 @@ static void discover_clients(time_t now) {
     }
 }
 
+static void check_daily_rollover_locked(time_t now) {
+    time_t local_t = now + (time_t)g_config.auto_reboot_tz * 3600;
+    struct tm tm_val;
+    if (!gmtime_r(&local_t, &tm_val) || tm_val.tm_year + 1900 < 2024) return;
+    uint32_t cur_ymd = (uint32_t)((tm_val.tm_year + 1900) * 10000 +
+                                  (tm_val.tm_mon + 1) * 100 + tm_val.tm_mday);
+    if (g_config.daily_ymd == 0) {
+        g_config.daily_ymd = cur_ymd;
+        g_flash_dirty = true;
+        return;
+    }
+    if (cur_ymd > g_config.daily_ymd) {
+        time_t prev_t = local_t - 86400;
+        struct tm tm_yday;
+        uint32_t yday_ymd = 0;
+        if (gmtime_r(&prev_t, &tm_yday)) {
+            yday_ymd = (uint32_t)((tm_yday.tm_year + 1900) * 10000 +
+                                  (tm_yday.tm_mon + 1) * 100 + tm_yday.tm_mday);
+        }
+        bool is_consecutive = (yday_ymd != 0 && g_config.daily_ymd == yday_ymd);
+        for (int i = 0; i < g_device_count; i++) {
+            g_devices[i].yday_bytes = is_consecutive ? g_devices[i].today_bytes : 0;
+            g_devices[i].today_bytes = 0;
+        }
+        g_config.daily_ymd = cur_ymd;
+        g_flash_dirty = true;
+    }
+}
+
+void meter_check_daily_rollover(time_t now) {
+    pthread_mutex_lock(&g_lock);
+    check_daily_rollover_locked(now);
+    pthread_mutex_unlock(&g_lock);
+}
+
 void meter_tick(double dt_sec) {
     if (dt_sec <= 0.05) dt_sec = 1.0;
     time_t now = time(NULL);
 
     pthread_mutex_lock(&g_lock);
+    check_daily_rollover_locked(now);
 
     /* During 2s Live Boost ticks, throttle heavy ip-neigh/iwinfo scans to once every 5s */
     if (g_live_boost_until <= now || s_last_full_disc == 0 || (now - s_last_full_disc) >= 5) {
@@ -1069,8 +1111,11 @@ void meter_tick(double dt_sec) {
         uint64_t raw_dd = (g_devices[i].down_bytes >= prev_down[i]) ? (g_devices[i].down_bytes - prev_down[i]) : 0;
         prev_dev_sum += prev_up[i] + prev_down[i];
 
-        g_devices[i].up_bytes = prev_up[i] + scale_delta_bp(raw_du, &s_up_rem[i]);
-        g_devices[i].down_bytes = prev_down[i] + scale_delta_bp(raw_dd, &s_dn_rem[i]);
+        uint64_t scaled_du = scale_delta_bp(raw_du, &s_up_rem[i]);
+        uint64_t scaled_dd = scale_delta_bp(raw_dd, &s_dn_rem[i]);
+        g_devices[i].up_bytes = prev_up[i] + scaled_du;
+        g_devices[i].down_bytes = prev_down[i] + scaled_dd;
+        g_devices[i].today_bytes += scaled_du + scaled_dd;
         total_raw_bytes += g_devices[i].up_bytes + g_devices[i].down_bytes;
 
         uint64_t spd_du = g_devices[i].has_tc_up ? g_devices[i].tc_delta_up : raw_du;
@@ -1619,13 +1664,15 @@ void meter_write_ram_json(void) {
 
             fprintf(fp,
                     "    {\"mac\":\"%s\",\"ip\":\"%s\",\"bound_ip\":\"%s\",\"name\":\"%s\","
-                    "\"up_bytes\":%llu,\"down_bytes\":%llu,\"quota_bytes\":%llu,"
+                    "\"up_bytes\":%llu,\"down_bytes\":%llu,\"today_bytes\":%llu,\"yday_bytes\":%llu,\"quota_bytes\":%llu,"
                     "\"cap_up_kbps\":%u,\"cap_down_kbps\":%u,"
                     "\"cur_up_bps\":%u,\"cur_down_bps\":%u,"
                     "\"online\":%s,\"blocked\":%s,\"auto_blocked\":%s,\"gaming_mode\":%s,\"speed_unlocked\":%s,\"is_wifi\":%s,"
                     "\"connected_s\":%lld,\"tg_chat_id\":\"%s\",\"last_seen\":%lld}%s\n",
                     d->mac, d->ip, d->bound_ip, esc_name,
-                    (unsigned long long)su, (unsigned long long)sd, (unsigned long long)d->quota_bytes,
+                    (unsigned long long)su, (unsigned long long)sd,
+                    (unsigned long long)d->today_bytes, (unsigned long long)d->yday_bytes,
+                    (unsigned long long)d->quota_bytes,
                     (unsigned)d->cap_up_kbps, (unsigned)d->cap_down_kbps,
                     (unsigned)d->cur_up_bps, (unsigned)d->cur_down_bps,
                     d->online ? "true" : "false",

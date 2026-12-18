@@ -275,7 +275,12 @@ tr:last-child td{border-bottom:none}
 tr.blocked{opacity:.72}tr.vip{background:var(--pri-soft)}
 .badges{display:flex;gap:3px;flex-wrap:wrap;justify-content:center}
 .bdg{display:inline-flex;align-items:center;gap:3px;padding:1px 5px;border-radius:4px;font-size:calc(10px * var(--fs-k,1));font-weight:600;background:var(--surf-2);border:1px solid var(--brd)}
-.bdg.on{color:var(--ok)}.bdg.off{color:var(--muted)}.bdg.vip{color:var(--vip)}.bdg.blk{color:var(--err)}.bdg.rand{color:var(--warn)}
+.bdg.on{color:var(--ok)}.bdg.off{color:var(--muted)}.bdg.vip{color:var(--vip)}.bdg.blk{color:var(--err)}.bdg.rand{color:var(--warn)}.bdg.usr{background:var(--pri-soft);color:var(--pri);border-color:transparent}
+.ov-rank{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:5px;font-size:calc(10.5px * var(--fs-k,1));font-weight:700;background:var(--surf-2);border:1px solid var(--brd);color:var(--muted)}
+.ov-rank.top1{background:var(--pri);color:var(--pri-fg);border-color:var(--pri)}
+.ov-rank.top2{background:var(--pri-soft);color:var(--pri);border-color:var(--pri)}
+.ov-daily-tbl th,.ov-daily-tbl td{text-align:right;padding:6px 7px}
+.ov-daily-tbl tbody tr:hover td{background:var(--surf-2)}
 .dur-pill{display:inline-block;min-width:66px;text-align:center;font-size:calc(10.5px * var(--fs-k,1));color:var(--txt);background:var(--bg-sub);border:1px solid var(--brd);padding:1.5px 5px;border-radius:4px;white-space:nowrap}
 .dur-pill.off{color:var(--muted)}
 .ip-main{display:flex;align-items:center;justify-content:center;gap:4px;font-weight:600;font-family:var(--font-mono);font-size:calc(10.5px * var(--fs-k,1))}
@@ -566,6 +571,56 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
           <div class="kv"><small>الأجهزة المتصلة (LAN)</small><strong id="ovLanCnt">0 متصل</strong></div>
           <div class="kv"><small>حالة الوايفاي</small><strong id="ovWifiInfo">Wi-Fi • 2.4GHz</strong></div>
           <div class="kv"><small>ساعة الراوتر</small><strong class="code" id="ovClock">-</strong></div>
+        </div>
+      </div>
+
+      <!-- DAILY DEVICE USAGE (TODAY & YESTERDAY) -->
+      <div class="card" style="margin-top:12px">
+        <div class="sec-h">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <h2>📊 سحب الأجهزة (اليوم والأمس)</h2>
+            <span class="sec-badge">تصفير يومي 12:00 ص</span>
+          </div>
+          <div class="acts">
+            <button class="btn sm pri" id="ovSortTodayBtn" type="button" onclick="setOvDailySort('today')">الأعلى اليوم ▼</button>
+            <button class="btn sm" id="ovSortYdayBtn" type="button" onclick="setOvDailySort('yday')">الأعلى أمس ▼</button>
+            <button class="btn sm" id="ovDailyAllBtn" type="button" onclick="toggleOvDailyAll()">عرض الكل</button>
+          </div>
+        </div>
+        <div class="kv-list" style="grid-template-columns:repeat(auto-fit,minmax(165px,1fr));margin-bottom:10px">
+          <div class="kv">
+            <small>إجمالي سحب اليوم (من 12:00 ص)</small>
+            <div style="display:flex;align-items:baseline;justify-content:space-between;gap:6px">
+              <strong class="num" style="color:var(--pri);font-size:calc(14px * var(--fs-k,1))" id="ovDailySumToday">0 MB</strong>
+              <span class="num" style="font-size:calc(10.5px * var(--fs-k,1));font-weight:600" id="ovDailyDiff"></span>
+            </div>
+          </div>
+          <div class="kv">
+            <small>إجمالي سحب الأمس</small>
+            <strong class="num" style="font-size:calc(14px * var(--fs-k,1))" id="ovDailySumYday">0 MB</strong>
+          </div>
+          <div class="kv">
+            <small>الأعلى استهلاكاً اليوم</small>
+            <div style="display:flex;align-items:baseline;justify-content:space-between;gap:6px">
+              <strong id="ovDailyTopName" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">-</strong>
+              <span class="num" style="font-size:calc(11px * var(--fs-k,1));color:var(--ok);font-weight:700" id="ovDailyTopShare">0%</span>
+            </div>
+          </div>
+        </div>
+        <div class="tbl-wrap">
+          <table class="ov-daily-tbl">
+            <thead>
+              <tr>
+                <th style="width:34px;text-align:center">#</th>
+                <th>الجهاز</th>
+                <th>السرعة الآن</th>
+                <th style="min-width:165px">سحب اليوم</th>
+                <th>سحب الأمس</th>
+                <th>إجمالي الدورة</th>
+              </tr>
+            </thead>
+            <tbody id="ovDailyBody"></tbody>
+          </table>
         </div>
       </div>
     </section>
@@ -1712,6 +1767,61 @@ function updateOverview(td, tu, used, mq, onlineCnt){
   $('ovSigBars').classList.toggle('off', !!S.wifi_disabled);
 
   if($('tab-ov').classList.contains('active')) drawCanvasChart('ovChart');
+  renderOvDaily();
+}
+
+let ovDailySort = 'today', ovDailyShowAll = false;
+function setOvDailySort(s){ ovDailySort = s; renderOvDaily(); }
+function toggleOvDailyAll(){ ovDailyShowAll = !ovDailyShowAll; renderOvDaily(); }
+function renderOvDaily(){
+  const tbody=$('ovDailyBody'); if(!tbody||!S||!Array.isArray(S.devices))return;
+  const devs=S.devices, uq=S.tg_user_quotas||[];
+  const uMap={}; uq.forEach(u=>{if(u.chat_id)uMap[u.chat_id]=u.label||u.chat_id;});
+  if($('ovSortTodayBtn'))$('ovSortTodayBtn').className='btn sm'+(ovDailySort==='today'?' pri':'');
+  if($('ovSortYdayBtn'))$('ovSortYdayBtn').className='btn sm'+(ovDailySort==='yday'?' pri':'');
+  let totToday=0, totYday=0, topDev=null;
+  devs.forEach(d=>{
+    const t=d.today_bytes||0, y=d.yday_bytes||0;
+    totToday+=t; totYday+=y;
+    if(!topDev||t>(topDev.today_bytes||0))topDev=d;
+  });
+  if($('ovDailySumToday'))$('ovDailySumToday').textContent=fmtBytes(totToday);
+  if($('ovDailySumYday'))$('ovDailySumYday').textContent=fmtBytes(totYday);
+  const diffEl=$('ovDailyDiff');
+  if(diffEl){
+    if(totYday>0){
+      const pct=Math.round(((totToday-totYday)*100)/totYday);
+      diffEl.textContent=(pct>=0?'▲ +':'▼ ')+pct+'% عن أمس';
+      diffEl.style.color=pct>10?'var(--warn)':'var(--ok)';
+    }else{ diffEl.textContent=''; }
+  }
+  if($('ovDailyTopName'))$('ovDailyTopName').textContent=(topDev&&(topDev.today_bytes||0)>0)?(topDev.name||topDev.ip||topDev.mac):'-';
+  if($('ovDailyTopShare'))$('ovDailyTopShare').textContent=(topDev&&totToday>0)?Math.round(((topDev.today_bytes||0)*100)/totToday)+'%':'0%';
+  const active=devs.filter(d=>(d.today_bytes||0)>0||(d.yday_bytes||0)>0||d.online);
+  if($('ovDailyAllBtn'))$('ovDailyAllBtn').textContent=ovDailyShowAll?('عرض النشطة ('+active.length+'/'+devs.length+')'):('عرض الكل ('+devs.length+')');
+  const list=(ovDailyShowAll?devs.slice():active.slice()).sort((a,b)=>{
+    const at=a.today_bytes||0, bt=b.today_bytes||0, ay=a.yday_bytes||0, by=b.yday_bytes||0;
+    const p=(ovDailySort==='yday')?(by-ay):(bt-at);
+    if(p!==0)return p;
+    return (bt+by)-(at+ay);
+  });
+  if(!list.length){
+    tbody.innerHTML='<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:14px">لا يوجد استهلاك مسجل حتى الآن</td></tr>';
+    return;
+  }
+  const denom=ovDailySort==='yday'?Math.max(1,totYday):Math.max(1,totToday);
+  tbody.innerHTML=list.map((d,idx)=>{
+    const t=d.today_bytes||0, y=d.yday_bytes||0, cyc=(d.up_bytes||0)+(d.down_bytes||0);
+    const pctT=totToday>0?(t*100)/totToday:0;
+    const barW=Math.min(100,((ovDailySort==='yday'?y:t)*100)/denom);
+    const rCls=idx===0?'ov-rank top1':idx===1?'ov-rank top2':'ov-rank';
+    const usr=d.tg_chat_id&&uMap[d.tg_chat_id]?uMap[d.tg_chat_id]:'';
+    const dn=d.cur_down_bps||0, up=d.cur_up_bps||0;
+    const spdTxt=dn>0?('↓ '+fmtBps(dn)):(up>0?('↑ '+fmtBps(up)):'خامل');
+    const spdCol=(dn>0||up>0)?'var(--ok)':'var(--muted)';
+    const arr=(t>0&&y>0)?(t>y*1.05?' <span style="color:var(--warn)" title="أعلى من أمس">▲</span>':' <span style="color:var(--ok)" title="أقل من أمس">▼</span>'):'';
+    return `<tr><td style="text-align:center"><span class="${rCls} num">${idx+1}</span></td><td><div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap"><span>${devIcon(d)}</span><strong>${esc(d.name||d.ip||d.mac)}</strong><span class="bdg ${d.online?'on':'off'}">● ${d.online?'متصل':'مفصول'}</span>${usr?`<span class="bdg usr">👤 ${esc(usr)}</span>`:''}</div><div class="code" style="font-size:10px;color:var(--muted)">${esc(d.ip||d.bound_ip||d.mac)}</div></td><td><span class="num" style="font-weight:700;color:${spdCol}">${spdTxt}</span></td><td><div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:3px"><strong class="num" style="color:var(--pri)">${fmtBytes(t)}${arr}</strong><span class="num" style="font-size:10.5px;color:var(--muted);font-weight:600">${pctT.toFixed(1)}%</span></div><div class="bar"><i style="width:${barW.toFixed(1)}%"></i></div></td><td><strong class="num">${fmtBytes(y)}</strong></td><td><span class="num" style="color:var(--muted);font-weight:600">${fmtBytes(cyc)}</span></td></tr>`;
+  }).join('');
 }
 
 function applyOfflineVis(){

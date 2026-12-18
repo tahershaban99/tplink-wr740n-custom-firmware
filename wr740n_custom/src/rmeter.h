@@ -31,6 +31,8 @@ typedef struct {
 
     uint64_t up_bytes;         /* cumulative upload bytes (client -> WAN) */
     uint64_t down_bytes;       /* cumulative download bytes (WAN -> client) */
+    uint64_t today_bytes;      /* cumulative calibrated bytes since local 00:00 */
+    uint64_t yday_bytes;       /* cumulative calibrated bytes for yesterday */
     uint64_t quota_bytes;      /* 0 = unlimited */
 
     uint32_t cap_up_kbps;      /* 0 = unlimited (full wire speed) */
@@ -103,6 +105,7 @@ typedef struct {
     uint16_t scale_bp;         /* 5000..20000 basis points (10000 = 100.00%) */
     uint8_t  scale_migrated;   /* 1 once legacy retroactive db migrated */
     uint8_t  cal_has_base;     /* 1 if cal_base_raw/isp checkpoint is valid */
+    uint32_t daily_ymd;        /* local YYYYMMDD of current today_bytes bucket */
     char tg_alert_msgs[RMETER_MAX_THRESHOLDS][256];
 } rmeter_config_t;
 

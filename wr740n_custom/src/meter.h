@@ -27,6 +27,7 @@ bool meter_save_all(void);
 void meter_tick(double dt_sec);
 void meter_fast_tick(void);
 void meter_write_ram_json(void);
+void meter_check_daily_rollover(time_t now);
 
 uint64_t meter_scaled_bytes(uint64_t raw);
 uint64_t meter_total_used_bytes(void);

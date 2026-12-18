@@ -422,6 +422,63 @@ static void test_legacy_migration_and_two_point_isp_sync(void) {
     printf("[PASS] test_legacy_migration_and_two_point_isp_sync\n");
 }
 
+static void test_daily_usage_rollover_and_persistence(void) {
+    system("rm -rf /tmp/rmeter_test_daily && mkdir -p /tmp/rmeter_test_daily");
+    setenv("RMETER_FLASH_DIR", "/tmp/rmeter_test_daily", 1);
+
+    memset(&g_config, 0, sizeof(g_config));
+    g_config.gb_standard = 1024;
+    g_config.auto_reboot_tz = 2;
+    g_device_count = 1;
+    memset(g_devices, 0, sizeof(g_devices));
+    snprintf(g_devices[0].mac, sizeof(g_devices[0].mac), "AA:BB:CC:DD:EE:01");
+    snprintf(g_devices[0].name, sizeof(g_devices[0].name), "DailyTest");
+    g_devices[0].up_bytes = 5000000ULL;
+    g_devices[0].down_bytes = 20000000ULL;
+    g_devices[0].today_bytes = 15000000ULL;
+    g_devices[0].yday_bytes = 3000000ULL;
+
+    /* 2026-12-18 21:59:00 UTC -> 2026-12-18 23:59:00 UTC+2 */
+    time_t t_day1 = 1797631140;
+    meter_check_daily_rollover(t_day1);
+    assert(g_config.daily_ymd == 20261218U);
+    assert(g_devices[0].today_bytes == 15000000ULL);
+    assert(g_devices[0].yday_bytes == 3000000ULL);
+
+    /* 2 minutes later -> 2026-12-19 00:01:00 UTC+2 (consecutive midnight rollover) */
+    meter_check_daily_rollover(t_day1 + 120);
+    assert(g_config.daily_ymd == 20261219U);
+    assert(g_devices[0].yday_bytes == 15000000ULL);
+    assert(g_devices[0].today_bytes == 0ULL);
+
+    /* Add new traffic on Dec 19, save to flash, reload, and verify persistence */
+    g_devices[0].today_bytes = 4200000ULL;
+    assert(meter_save_all());
+    memset(&g_config, 0, sizeof(g_config));
+    memset(g_devices, 0, sizeof(g_devices));
+    g_device_count = 0;
+    meter_load_all();
+    assert(g_device_count == 1);
+    assert(g_config.daily_ymd == 20261219U);
+    assert(g_devices[0].today_bytes == 4200000ULL);
+    assert(g_devices[0].yday_bytes == 15000000ULL);
+
+    /* Cycle reset must preserve today_bytes and yday_bytes */
+    assert(meter_reset_device_usage("AA:BB:CC:DD:EE:01"));
+    assert(g_devices[0].up_bytes == 0 && g_devices[0].down_bytes == 0);
+    assert(g_devices[0].today_bytes == 4200000ULL && g_devices[0].yday_bytes == 15000000ULL);
+    meter_reset_all_usage();
+    assert(g_devices[0].today_bytes == 4200000ULL && g_devices[0].yday_bytes == 15000000ULL);
+
+    /* 2-day gap (Dec 19 -> Dec 21) clears both today and yday */
+    meter_check_daily_rollover(t_day1 + 120 + 2 * 86400);
+    assert(g_config.daily_ymd == 20261221U);
+    assert(g_devices[0].today_bytes == 0ULL && g_devices[0].yday_bytes == 0ULL);
+
+    setenv("RMETER_FLASH_DIR", "/tmp/rmeter_test_flash", 1);
+    printf("[PASS] test_daily_usage_rollover_and_persistence\n");
+}
+
 int main(void) {
     setenv("RMETER_FLASH_DIR", "/tmp/rmeter_test_flash", 1);
     test_json_util();
@@ -431,6 +488,7 @@ int main(void) {
     test_regression_fixes();
     test_tg_user_quotas_and_unassigned_policy();
     test_legacy_migration_and_two_point_isp_sync();
+    test_daily_usage_rollover_and_persistence();
     printf("ALL UNIT TESTS PASSED\n");
     return 0;
 }
