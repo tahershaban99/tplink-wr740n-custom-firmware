@@ -70,6 +70,35 @@
   --txt:#fafafa;--muted:#a1a1aa;--pri:#2563eb;--pri-fg:#ffffff;--pri-soft:rgba(37,99,235,.16);
   --acc:#60a5fa;--ok:#22c55e;--warn:#f59e0b;--err:#ef4444;--vip:#38bdf8;--sh:none;
 }
+/* 6. ESPRESSO AMBER */
+[data-theme="espresso"][data-mode="light"]{
+  --bg:#f4ebe2;--bg-sub:#ede0d3;--surf:#fff9f2;--surf-2:#efe2d4;--brd:#dcc7b5;--brd-strong:#c3a68f;
+  --txt:#2b1c13;--muted:#6e5240;--pri:#a4511a;--pri-fg:#fffaf5;--pri-soft:rgba(164,81,26,.12);
+  --acc:#c07136;--ok:#2c6d3b;--warn:#b4690e;--err:#b43b2a;--vip:#a1650d;--sh:0 1px 3px rgba(44,29,20,.08);
+}
+[data-theme="espresso"][data-mode="dark"]{
+  --bg:#2a1c14;--bg-sub:#322117;--surf:#39261b;--surf-2:#462e20;--brd:#593b28;--brd-strong:#734d35;
+  --txt:#f7efe7;--muted:#ccb29d;--pri:#e39554;--pri-fg:#1d110a;--pri-soft:rgba(227,149,84,.18);
+  --acc:#f0be86;--ok:#84ca82;--warn:#f0bc5e;--err:#ec7c64;--vip:#f4c872;--sh:0 1px 3px rgba(10,5,2,.4);
+}
+/* OPTIONAL AMBIENT GRADIENT OVERLAY (client-side CSS only, 0 router CPU/RAM) */
+[data-grad="on"] body{background-image:var(--grad);background-attachment:fixed;background-size:cover}
+[data-grad="on"] .hdr,[data-grad="on"] .tabs,[data-grad="on"] .card,[data-grad="on"] .kpi,[data-grad="on"] .dev-card{backdrop-filter:blur(14px) saturate(115%);-webkit-backdrop-filter:blur(14px) saturate(115%)}
+[data-grad="on"][data-mode="dark"]{--surf:rgba(20,24,26,.66);--bg-sub:rgba(14,18,20,.74)}
+[data-grad="on"][data-mode="light"]{--surf:rgba(255,255,255,.76);--bg-sub:rgba(244,244,244,.80)}
+[data-grad="on"][data-theme="forest"][data-mode="dark"]{--surf:rgba(17,30,25,.66);--bg-sub:rgba(13,23,19,.75);--grad:radial-gradient(ellipse 46% 42% at 22% 16%,rgba(16,120,84,.58),transparent 72%),radial-gradient(ellipse 44% 40% at 62% 20%,rgba(12,92,108,.42),transparent 72%),radial-gradient(ellipse 52% 45% at 80% 85%,rgba(16,96,68,.38),transparent 75%),linear-gradient(155deg,#0c1b15 0%,#0b1a18 45%,#09110e 100%)}
+[data-grad="on"][data-theme="forest"][data-mode="light"]{--surf:rgba(255,255,255,.74);--bg-sub:rgba(230,238,234,.78);--grad:radial-gradient(ellipse 50% 42% at 20% 15%,rgba(110,231,183,.34),transparent 72%),radial-gradient(ellipse 46% 40% at 75% 18%,rgba(125,211,252,.26),transparent 72%),linear-gradient(155deg,#eff7f3 0%,#eaf3f4 55%,#f2f6f4 100%)}
+[data-grad="on"][data-theme="swiss"][data-mode="dark"]{--surf:rgba(28,31,37,.66);--bg-sub:rgba(22,25,29,.76);--grad:radial-gradient(ellipse 46% 42% at 24% 16%,rgba(184,80,20,.44),transparent 72%),radial-gradient(ellipse 44% 40% at 76% 18%,rgba(56,163,165,.24),transparent 72%),linear-gradient(155deg,#1d1614 0%,#14171a 52%,#111315 100%)}
+[data-grad="on"][data-theme="swiss"][data-mode="light"]{--surf:rgba(255,255,255,.76);--bg-sub:rgba(236,234,227,.80);--grad:radial-gradient(ellipse 48% 42% at 22% 16%,rgba(251,191,148,.34),transparent 72%),radial-gradient(ellipse 46% 40% at 78% 20%,rgba(153,246,228,.26),transparent 72%),linear-gradient(155deg,#f8f2ec 0%,#f2f4f2 55%,#f5f4f0 100%)}
+[data-grad="on"][data-theme="petrol"][data-mode="dark"]{--surf:rgba(19,27,35,.64);--bg-sub:rgba(16,22,28,.75);--grad:radial-gradient(ellipse 46% 42% at 20% 16%,rgba(13,148,136,.44),transparent 72%),radial-gradient(ellipse 46% 42% at 74% 18%,rgba(37,99,235,.38),transparent 72%),linear-gradient(155deg,#0d1b22 0%,#0d1522 50%,#0b0f13 100%)}
+[data-grad="on"][data-theme="petrol"][data-mode="light"]{--surf:rgba(255,255,255,.76);--bg-sub:rgba(232,238,242,.78);--grad:radial-gradient(ellipse 48% 42% at 20% 16%,rgba(94,234,212,.28),transparent 72%),radial-gradient(ellipse 48% 42% at 78% 18%,rgba(147,197,253,.32),transparent 72%),linear-gradient(155deg,#edf7f6 0%,#eef3fb 55%,#f3f6f8 100%)}
+[data-grad="on"][data-theme="olive"][data-mode="dark"]{--surf:rgba(31,29,25,.66);--bg-sub:rgba(26,24,21,.76);--grad:radial-gradient(ellipse 46% 42% at 22% 16%,rgba(84,112,24,.46),transparent 72%),radial-gradient(ellipse 46% 42% at 72% 18%,rgba(154,102,52,.36),transparent 72%),linear-gradient(155deg,#1b1d13 0%,#1d1914 52%,#141311 100%)}
+[data-grad="on"][data-theme="olive"][data-mode="light"]{--surf:rgba(255,255,255,.76);--bg-sub:rgba(241,237,227,.80);--grad:radial-gradient(ellipse 48% 42% at 20% 16%,rgba(190,242,100,.26),transparent 72%),radial-gradient(ellipse 48% 42% at 78% 18%,rgba(253,210,152,.32),transparent 72%),linear-gradient(155deg,#f6f9ec 0%,#faf4ea 55%,#faf8f3 100%)}
+[data-grad="on"][data-theme="ink"][data-mode="dark"]{--surf:rgba(20,20,24,.66);--bg-sub:rgba(15,15,18,.76);--grad:radial-gradient(ellipse 46% 42% at 22% 16%,rgba(37,99,235,.46),transparent 72%),radial-gradient(ellipse 44% 40% at 76% 20%,rgba(79,70,229,.34),transparent 72%),linear-gradient(155deg,#0c1122 0%,#0f0f18 52%,#09090b 100%)}
+[data-grad="on"][data-theme="ink"][data-mode="light"]{--surf:rgba(255,255,255,.78);--bg-sub:rgba(244,244,245,.80);--grad:radial-gradient(ellipse 48% 42% at 20% 16%,rgba(147,197,253,.32),transparent 72%),radial-gradient(ellipse 48% 42% at 78% 18%,rgba(196,181,253,.28),transparent 72%),linear-gradient(155deg,#f1f5fe 0%,#f5f3ff 55%,#fafafa 100%)}
+[data-grad="on"][data-theme="espresso"][data-mode="dark"]{--surf:rgba(56,37,25,.62);--bg-sub:rgba(48,32,22,.72);--grad:radial-gradient(ellipse 46% 42% at 22% 18%,rgba(126,62,18,.92),transparent 72%),radial-gradient(ellipse 44% 40% at 44% 20%,rgba(116,72,24,.85),transparent 72%),radial-gradient(ellipse 48% 42% at 68% 22%,rgba(102,58,22,.82),transparent 72%),radial-gradient(ellipse 55% 44% at 50% 92%,rgba(88,52,28,.80),transparent 75%),linear-gradient(155deg,#43271b 0%,#492a16 32%,#3f291c 68%,#3a281e 100%)}
+[data-grad="on"][data-theme="espresso"][data-mode="light"]{--surf:rgba(255,249,242,.74);--bg-sub:rgba(244,232,219,.78);--grad:radial-gradient(ellipse 48% 42% at 22% 18%,rgba(226,162,106,.42),transparent 72%),radial-gradient(ellipse 46% 42% at 50% 20%,rgba(218,174,118,.35),transparent 72%),radial-gradient(ellipse 55% 45% at 50% 92%,rgba(208,172,138,.34),transparent 75%),linear-gradient(155deg,#f7ede2 0%,#f1e2d2 45%,#efe3d7 100%)}
+[data-grad="on"] .hdr,[data-grad="on"] .tabs,[data-grad="on"] .card{border-color:var(--brd-strong)}
 
 *{box-sizing:border-box;margin:0;padding:0}
 body{
@@ -388,7 +417,9 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
         <option value="petrol">تيليكوم بترولي</option>
         <option value="olive">معماري زيتوني</option>
         <option value="ink">حبر أحادي</option>
+        <option value="espresso">إسبريسو دافئ</option>
       </select>
+      <button class="btn sm" id="gradBtn" type="button" onclick="toggleGrad()" title="تفعيل أو إطفاء التدرج اللوني">✨ تدرج</button>
       <button class="btn sm" id="modeBtn" type="button" onclick="toggleMode()">☀️ فاتح</button>
       <button id="authBtn" class="btn sm err" type="button" onclick="handleAuthClick()">خروج</button>
     </div>
@@ -1147,7 +1178,7 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
 </div>
 
 <script>
-const VALID_THEMES = ['forest','swiss','petrol','olive','ink'];
+const VALID_THEMES = ['forest','swiss','petrol','olive','ink','espresso'];
 let S = null, TG_USERS = [], tableMode = window.innerWidth > 900, userPinnedView = false;
 let showOffline = localStorage.getItem('rm_show_offline')==='1', peakD = 0, peakU = 0;
 let dirtyMap = {}, openPin = {};
@@ -1223,6 +1254,19 @@ function toggleMode(){
   const cur = document.documentElement.getAttribute('data-mode') === 'dark' ? 'light' : 'dark';
   applyThemeMode(document.documentElement.getAttribute('data-theme'), cur);
 }
+function applyGrad(on){
+  const v = on ? 'on' : 'off';
+  document.documentElement.setAttribute('data-grad', v);
+  localStorage.setItem('rm_grad', on ? '1' : '0');
+  const b = $('gradBtn');
+  if(b){
+    b.classList.toggle('pri', !!on);
+    b.textContent = on ? '✨ تدرج: يعمل' : '✨ تدرج: متوقف';
+  }
+}
+function toggleGrad(){
+  applyGrad(document.documentElement.getAttribute('data-grad') !== 'on');
+}
 function setFont(f){
   const fam = (!f || f === 'system-ui') ? 'system-ui,-apple-system,Tahoma,sans-serif' : `"${f}",system-ui,-apple-system,Tahoma,sans-serif`;
   document.documentElement.style.setProperty('--font-ui', fam);
@@ -1251,6 +1295,8 @@ function chgZoom(d){ setZoom(curZoom + d); }
   if(!savedMd) savedMd = (savedTh === 'light') ? 'light' : 'light';
   if(!VALID_THEMES.includes(savedTh)) savedTh = 'forest';
   applyThemeMode(savedTh, savedMd);
+  const savedGrad = localStorage.getItem('rm_grad');
+  applyGrad(savedGrad === null ? true : savedGrad === '1');
   setFont(localStorage.getItem('rm_font') || 'IBM Plex Sans Arabic');
   setFontSize(curFs);
   setZoom(curZoom);
