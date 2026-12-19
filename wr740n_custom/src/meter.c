@@ -179,7 +179,9 @@ static bool is_ipv4_str(const char *ip) {
     unsigned int a = 0, b = 0, c = 0, d = 0;
     char extra = 0;
     if (sscanf(ip, "%u.%u.%u.%u%c", &a, &b, &c, &d, &extra) != 4) return false;
-    return (a >= 1 && a <= 254 && b <= 255 && c <= 255 && d >= 1 && d <= 254);
+    if (a < 1 || a >= 224 || a == 127 || b > 255 || c > 255 || d < 1 || d > 254) return false;
+    if (a == 169 && b == 254) return false; /* Reject APIPA / link-local (169.254.0.0/16) */
+    return true;
 }
 
 static pthread_mutex_t s_save_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -423,7 +425,7 @@ void meter_load_all(void) {
             if (nf < 8) continue;
             norm_mac(fields[0], d.mac, sizeof(d.mac));
             snprintf(d.bound_ip, sizeof(d.bound_ip), "%s", fields[1]);
-            if (d.bound_ip[0]) snprintf(d.ip, sizeof(d.ip), "%s", d.bound_ip);
+            if (d.bound_ip[0] && is_ipv4_str(d.bound_ip)) snprintf(d.ip, sizeof(d.ip), "%s", d.bound_ip);
             snprintf(d.name, sizeof(d.name), "%s", fields[2]);
             d.up_bytes = strtoull(fields[3], NULL, 10);
             d.down_bytes = strtoull(fields[4], NULL, 10);
@@ -944,7 +946,7 @@ static void discover_clients(time_t now) {
             while (fp && fgets(line, sizeof(line), fp)) {
                 char ip[32] = {0}, hw[16] = {0}, flags[16] = {0}, mac[32] = {0}, mask[16] = {0}, dev[32] = {0};
                 if (sscanf(line, "%31s %15s %15s %31s %15s %31s", ip, hw, flags, mac, mask, dev) == 6) {
-                    if (strcmp(dev, g_lan_if) == 0 && strcmp(flags, "0x0") != 0) {
+                    if (strcmp(dev, g_lan_if) == 0 && strcmp(flags, "0x0") != 0 && is_ipv4_str(ip)) {
                         int idx = ensure_device(mac, ip, NULL, true);
                         if (idx >= 0) {
                             s_lan_neigh_seen[idx] = true;

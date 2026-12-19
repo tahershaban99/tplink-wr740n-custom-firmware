@@ -35,6 +35,16 @@ static unsigned long get_uptime_s(void) {
     return (unsigned long)up;
 }
 
+static bool is_valid_lan_ip(const char *ip) {
+    if (!ip || !ip[0]) return false;
+    unsigned int a = 0, b = 0, c = 0, d = 0;
+    char extra = 0;
+    if (sscanf(ip, "%u.%u.%u.%u%c", &a, &b, &c, &d, &extra) != 4) return false;
+    if (a < 1 || a >= 224 || a == 127 || b > 255 || c > 255 || d < 1 || d > 254) return false;
+    if (a == 169 && b == 254) return false;
+    return true;
+}
+
 static void sync_static_lease_uci(const char *mac, const char *ip, const char *name) {
     (void)name;
     if (!mac || !mac[0]) return;
@@ -117,6 +127,10 @@ static void process_ctrl_json(const char *req, char *resp, size_t resp_sz) {
         if (json_get_bool(req, "speed_unlocked", &su)) meter_set_device_speed_unlocked(mac, su);
         if (has_chat) meter_set_device_telegram(mac, chat);
         if (json_get_str(req, "bound_ip", bound_ip, sizeof(bound_ip))) {
+            if (bound_ip[0] && !is_valid_lan_ip(bound_ip)) {
+                snprintf(resp, resp_sz, "{\"ok\":false,\"msg\":\"عنوان IP غير صالح (مثال: 5.5.5.x)\"}");
+                return;
+            }
             char cur_name[48] = {0};
             if (name[0]) {
                 snprintf(cur_name, sizeof(cur_name), "%s", name);

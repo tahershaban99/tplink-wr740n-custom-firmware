@@ -9,9 +9,12 @@ static int run_cmd(const char *cmd) {
 
 static bool ip_valid(const char *ip) {
     if (!ip || !ip[0]) return false;
-    int a, b, c, d;
-    if (sscanf(ip, "%d.%d.%d.%d", &a, &b, &c, &d) != 4) return false;
-    return (a >= 1 && a <= 254 && b >= 0 && b <= 255 && c >= 0 && c <= 255 && d >= 1 && d <= 254);
+    unsigned int a = 0, b = 0, c = 0, d = 0;
+    char extra = 0;
+    if (sscanf(ip, "%u.%u.%u.%u%c", &a, &b, &c, &d, &extra) != 4) return false;
+    if (a < 1 || a >= 224 || a == 127 || b > 255 || c > 255 || d < 1 || d > 254) return false;
+    if (a == 169 && b == 254) return false; /* Reject APIPA / link-local (169.254.0.0/16) */
+    return true;
 }
 
 static bool mac_valid(const char *mac) {

@@ -394,6 +394,39 @@ static void test_ipv6_neigh_does_not_overwrite_ipv4(void) {
     printf("[PASS] test_ipv6_neigh_does_not_overwrite_ipv4\n");
 }
 
+static void test_apipa_neigh_does_not_overwrite_ipv4(void) {
+    system("rm -rf /tmp/rmeter_test_fw_flash");
+    setenv("RMETER_FLASH_DIR", "/tmp/rmeter_test_fw_flash", 1);
+    meter_init();
+    snprintf(g_wan_if, sizeof(g_wan_if), "eth1");
+    snprintf(g_lan_if, sizeof(g_lan_if), "br-lan");
+
+    /* Repro: Windows LAN emits APIPA 169.254.220.114 alongside or after real 5.5.5.10 */
+    s_mock_neigh =
+        "5.5.5.10 lladdr f8:ca:c3:62:00:28 REACHABLE\n"
+        "169.254.220.114 lladdr f8:ca:c3:62:00:28 REACHABLE\n";
+    meter_tick(2.0);
+    assert(g_device_count == 1);
+    assert(strcmp(g_devices[0].ip, "5.5.5.10") == 0);
+
+    /* Even if APIPA arrives later by itself, it must never replace the real IP */
+    s_mock_neigh = "169.254.220.114 lladdr f8:ca:c3:62:00:28 REACHABLE\n";
+    meter_tick(2.0);
+    assert(g_device_count == 1);
+    assert(strcmp(g_devices[0].ip, "5.5.5.10") == 0);
+
+    /* A brand-new device seen only with loopback/multicast/APIPA must not store it */
+    s_mock_neigh =
+        "169.254.1.2 lladdr aa:bb:cc:dd:ee:01 REACHABLE\n"
+        "127.0.0.1 lladdr aa:bb:cc:dd:ee:02 REACHABLE\n"
+        "224.0.0.251 lladdr aa:bb:cc:dd:ee:03 REACHABLE\n";
+    meter_tick(2.0);
+    assert(g_device_count == 1);
+    s_mock_neigh = NULL;
+
+    printf("[PASS] test_apipa_neigh_does_not_overwrite_ipv4\n");
+}
+
 static void test_vip_counting_wan_total_and_fractional_scale(void) {
     system("rm -rf /tmp/rmeter_test_fw_flash");
     setenv("RMETER_FLASH_DIR", "/tmp/rmeter_test_fw_flash", 1);
@@ -1070,6 +1103,7 @@ int main(void) {
     test_monotonic_speed_and_dirty_flash();
     test_wifi_immediate_disconnect_and_wired_timeout();
     test_ipv6_neigh_does_not_overwrite_ipv4();
+    test_apipa_neigh_does_not_overwrite_ipv4();
     test_vip_counting_wan_total_and_fractional_scale();
     test_fazakkir_empty_arrays_do_not_bleed();
     test_fazakkir_prayer_speed_and_window_reload();
