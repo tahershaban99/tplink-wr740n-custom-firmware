@@ -317,12 +317,17 @@ tr.blocked{opacity:.72}tr.vip{background:var(--pri-soft)}
 .ov-daily-tbl th,.ov-daily-tbl td{text-align:right;padding:5px 8px}
 .ov-daily-tbl tbody tr:hover td{background:var(--surf-2)}
 .ov-col-today{width:130px;min-width:120px;max-width:140px}
+.ov-st-stack{display:flex;flex-direction:column;align-items:flex-start;gap:3px;white-space:nowrap}
+.ov-st-empty{font-size:calc(10.5px * var(--fs-k,1));color:var(--muted);padding:0 4px}
 .ov-dev-row{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
 .ov-dev-main{display:flex;align-items:center;gap:5px;min-width:0}
 .ov-today-row{display:flex;align-items:center;justify-content:space-between;gap:4px;margin-bottom:3px}
 .ov-m-rank,.ov-m-dot{display:none}
 .ov-m-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0;background:var(--muted);opacity:.55}
 .ov-m-dot.on{background:var(--ok);opacity:1}
+@media (min-width:721px){
+  .ov-col-dev .ov-usr-bdg{display:none}
+}
 @media (max-width:720px){
   .ov-daily-sum{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
   .ov-daily-sum .kv:last-child{grid-column:1 / -1;display:flex;align-items:center;justify-content:space-between;gap:8px}
@@ -690,6 +695,7 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
                 <tr>
                   <th class="ov-col-sec" style="width:32px;text-align:center">#</th>
                   <th>الجهاز</th>
+                  <th class="ov-col-sec ov-col-st">الحاله/المستخدم</th>
                   <th class="ov-col-sec">السرعة الآن</th>
                   <th class="ov-col-today">سحب اليوم</th>
                   <th>سحب الأمس</th>
@@ -1911,7 +1917,7 @@ function renderOvDaily(){
     return (bt+by)-(at+ay);
   });
   if(!list.length){
-    tbody.innerHTML='<tr class="ov-empty"><td colspan="6" style="text-align:center;color:var(--muted);padding:14px">لا يوجد استهلاك مسجل حتى الآن</td></tr>';
+    tbody.innerHTML='<tr class="ov-empty"><td colspan="7" style="text-align:center;color:var(--muted);padding:14px">لا يوجد استهلاك مسجل حتى الآن</td></tr>';
     return;
   }
   const denom=ovDailySort==='yday'?Math.max(1,totYday):Math.max(1,totToday);
@@ -1925,7 +1931,7 @@ function renderOvDaily(){
     const spdTxt=dn>0?('↓ '+fmtBps(dn)):(up>0?('↑ '+fmtBps(up)):'خامل');
     const spdCol=(dn>0||up>0)?'var(--ok)':'var(--muted)';
     const arr=(t>0&&y>0)?(t>y*1.05?' <span style="color:var(--warn)" title="أعلى من أمس">▲</span>':' <span style="color:var(--ok)" title="أقل من أمس">▼</span>'):'';
-    return `<tr><td class="ov-col-sec" style="text-align:center"><span class="${rCls} num">${idx+1}</span></td><td class="ov-col-dev"><div class="ov-dev-row"><div class="ov-dev-main"><span class="${rCls} ov-m-rank num">${idx+1}</span><span>${devIcon(d)}</span><strong class="ov-dev-name">${esc(d.name||d.ip||d.mac)}</strong><span class="ov-m-dot${d.online?' on':''}" title="${d.online?'متصل':'مفصول'}"></span><span class="bdg ov-st-txt ${d.online?'on':'off'}">● ${d.online?'متصل':'مفصول'}</span></div>${usr?`<span class="bdg usr ov-usr-bdg">👤 ${esc(usr)}</span>`:''}</div><div class="code ov-dev-ip" style="font-size:10px;color:var(--muted)">${esc(d.ip||d.bound_ip||d.mac)}</div></td><td class="ov-col-sec"><span class="num" style="font-weight:700;color:${spdCol}">${spdTxt}</span></td><td class="ov-col-today"><div class="ov-today-row"><strong class="num" style="color:var(--pri)">${fmtBytes(t)}${arr}</strong><span class="num" style="font-size:10.5px;color:var(--muted);font-weight:600">${pctT.toFixed(1)}%</span></div><div class="bar"><i style="width:${barW.toFixed(1)}%"></i></div></td><td class="ov-col-yday"><strong class="num">${fmtBytes(y)}</strong></td><td class="ov-col-sec"><span class="num" style="color:var(--muted);font-weight:600">${fmtBytes(cyc)}</span></td></tr>`;
+    return `<tr><td class="ov-col-sec" style="text-align:center"><span class="${rCls} num">${idx+1}</span></td><td class="ov-col-dev"><div class="ov-dev-row"><div class="ov-dev-main"><span class="${rCls} ov-m-rank num">${idx+1}</span><span>${devIcon(d)}</span><strong class="ov-dev-name">${esc(d.name||d.ip||d.mac)}</strong><span class="ov-m-dot${d.online?' on':''}" title="${d.online?'متصل':'مفصول'}"></span></div>${usr?`<span class="bdg usr ov-usr-bdg">👤 ${esc(usr)}</span>`:''}</div><div class="code ov-dev-ip" style="font-size:10px;color:var(--muted)">${esc(d.ip||d.bound_ip||d.mac)}</div></td><td class="ov-col-sec ov-col-st"><div class="ov-st-stack"><span class="bdg ${d.online?'on':'off'}">● ${d.online?'متصل':'مفصول'}</span>${usr?`<span class="bdg usr">👤 ${esc(usr)}</span>`:`<span class="ov-st-empty">—</span>`}</div></td><td class="ov-col-sec"><span class="num" style="font-weight:700;color:${spdCol}">${spdTxt}</span></td><td class="ov-col-today"><div class="ov-today-row"><strong class="num" style="color:var(--pri)">${fmtBytes(t)}${arr}</strong><span class="num" style="font-size:10.5px;color:var(--muted);font-weight:600">${pctT.toFixed(1)}%</span></div><div class="bar"><i style="width:${barW.toFixed(1)}%"></i></div></td><td class="ov-col-yday"><strong class="num">${fmtBytes(y)}</strong></td><td class="ov-col-sec"><span class="num" style="color:var(--muted);font-weight:600">${fmtBytes(cyc)}</span></td></tr>`;
   }).join('');
 }
 
