@@ -100,8 +100,8 @@
 [data-grad="on"][data-theme="espresso"][data-mode="light"]{--surf:rgba(255,249,242,.74);--bg-sub:rgba(244,232,219,.78);--grad:radial-gradient(ellipse 48% 42% at 22% 18%,rgba(226,162,106,.42),transparent 72%),radial-gradient(ellipse 46% 42% at 50% 20%,rgba(218,174,118,.35),transparent 72%),radial-gradient(ellipse 55% 45% at 50% 92%,rgba(208,172,138,.34),transparent 75%),linear-gradient(155deg,#f7ede2 0%,#f1e2d2 45%,#efe3d7 100%)}
 [data-grad="on"] .hdr,[data-grad="on"] .tabs,[data-grad="on"] .card{border-color:var(--brd-strong)}
 /* 7 & 8. MACOS GLASS THEMES (LIQUID + FROSTED, client-side CSS only, 0 router CPU/RAM) */
-[data-theme="macos-liquid"]{--r:18px;--r-sm:11px;--mac-blur:24px;--mac-sat:180%}
-[data-theme="macos-frosted"]{--r:12px;--r-sm:8px;--mac-blur:15px;--mac-sat:145%}
+[data-theme="macos-liquid"]{--r:12px;--r-sm:8px;--mac-blur:24px;--mac-sat:180%}
+[data-theme="macos-frosted"]{--r:8px;--r-sm:6px;--mac-blur:15px;--mac-sat:145%}
 [data-theme^="macos-"][data-mode="light"]{
   --bg:var(--mac-bg-l,#e9f1fb);--bg-sub:rgba(255,255,255,.52);--surf:rgba(255,255,255,.58);--surf-2:rgba(255,255,255,.42);
   --brd:rgba(255,255,255,.68);--brd-strong:rgba(255,255,255,.92);
@@ -138,7 +138,7 @@
   border-radius:999px;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
 }
 [data-theme^="macos-"] .btn.pri{box-shadow:0 4px 14px var(--pri-soft),inset 0 1px 0 rgba(255,255,255,.32)}
-[data-theme^="macos-"] .tab{border-radius:10px}
+[data-theme^="macos-"] .tab{border-radius:var(--r-sm)}
 [data-theme^="macos-"] .tab.active{background:var(--pri);color:#fff;box-shadow:0 4px 14px var(--pri-soft),inset 0 1px 0 rgba(255,255,255,.30)}
 [data-theme^="macos-"] .tab.active::before{display:none}
 [data-theme^="macos-"] .metric-tile,[data-theme^="macos-"] .gauge-wrap,[data-theme^="macos-"] .kv,
@@ -148,7 +148,7 @@
 [data-theme^="macos-"] .bar,[data-theme^="macos-"] .gauge-track,
 [data-theme^="macos-"] .bdg,[data-theme^="macos-"] .sec-badge,[data-theme^="macos-"] .ver-tag{border-radius:999px}
 [data-theme^="macos-"] .inp,[data-theme^="macos-"] select,[data-theme^="macos-"] textarea{
-  background:var(--surf-2);border-color:var(--brd);border-radius:10px;
+  background:var(--surf-2);border-color:var(--brd);border-radius:var(--r-sm);
 }
 .mac-clr-wrap{
   display:none;align-items:center;gap:4px;padding:2px 6px;
@@ -511,6 +511,11 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
         <button type="button" onclick="chgZoom(-5)">-</button>
         <span class="num" id="zoomLbl" style="cursor:pointer" onclick="setZoom(100)">100%</span>
         <button type="button" onclick="chgZoom(5)">+</button>
+      </div>
+      <div class="fs-group" title="استدارة حواف البطاقات">
+        <button type="button" onclick="chgRadius(-2)">-</button>
+        <span class="num" id="radLbl" style="cursor:pointer" onclick="setRadius(12)">12px</span>
+        <button type="button" onclick="chgRadius(2)">+</button>
       </div>
       <select class="hdr-sel" id="themeSel" title="اختيار الثيم">
         <option value="forest">شبكات زمردي</option>
@@ -1305,6 +1310,7 @@ let histD = new Array(60).fill(0), histU = new Array(60).fill(0), formInit = fal
 let isAdmin = false, observerMode = false, alertsInit = false, lastAlertEl = null, pollTimer = null, pollSeq = 0;
 let curZoom = parseInt(localStorage.getItem('rm_zoom'), 10) || 100;
 let curFs = parseFloat(localStorage.getItem('rm_font_sz')) || 12.5;
+let curRad = (localStorage.getItem('rm_radius') !== null) ? parseInt(localStorage.getItem('rm_radius'), 10) : 12;
 
 const $ = id => document.getElementById(id);
 function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(t._t);t._t=setTimeout(()=>t.style.display='none',3200);}
@@ -1407,6 +1413,15 @@ function setZoom(z){
   if($('zoomLbl')) $('zoomLbl').textContent = curZoom + '%';
 }
 function chgZoom(d){ setZoom(curZoom + d); }
+function setRadius(r){
+  curRad = Math.min(24, Math.max(0, Math.round(Number(r)||0)));
+  const rSm = Math.max(0, Math.round(curRad * 0.65));
+  document.documentElement.style.setProperty('--r', curRad + 'px');
+  document.documentElement.style.setProperty('--r-sm', rSm + 'px');
+  localStorage.setItem('rm_radius', String(curRad));
+  if($('radLbl')) $('radLbl').textContent = curRad + 'px';
+}
+function chgRadius(d){ setRadius(curRad + d); }
 
 function hexToHsl(hex){
   hex = (hex||'#0a84ff').replace('#','');
@@ -1477,6 +1492,7 @@ function applyMacColor(hex){
   setFont(localStorage.getItem('rm_font') || 'IBM Plex Sans Arabic');
   setFontSize(curFs);
   setZoom(curZoom);
+  setRadius(curRad);
 })();
 
 /* RESPONSIVE AUTO-CARDS ON MOBILE (<= 900PX) */
