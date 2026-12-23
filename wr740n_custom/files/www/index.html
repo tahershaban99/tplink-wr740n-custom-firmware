@@ -99,6 +99,72 @@
 [data-grad="on"][data-theme="espresso"][data-mode="dark"]{--surf:rgba(56,37,25,.62);--bg-sub:rgba(48,32,22,.72);--grad:radial-gradient(ellipse 46% 42% at 22% 18%,rgba(126,62,18,.92),transparent 72%),radial-gradient(ellipse 44% 40% at 44% 20%,rgba(116,72,24,.85),transparent 72%),radial-gradient(ellipse 48% 42% at 68% 22%,rgba(102,58,22,.82),transparent 72%),radial-gradient(ellipse 55% 44% at 50% 92%,rgba(88,52,28,.80),transparent 75%),linear-gradient(155deg,#43271b 0%,#492a16 32%,#3f291c 68%,#3a281e 100%)}
 [data-grad="on"][data-theme="espresso"][data-mode="light"]{--surf:rgba(255,249,242,.74);--bg-sub:rgba(244,232,219,.78);--grad:radial-gradient(ellipse 48% 42% at 22% 18%,rgba(226,162,106,.42),transparent 72%),radial-gradient(ellipse 46% 42% at 50% 20%,rgba(218,174,118,.35),transparent 72%),radial-gradient(ellipse 55% 45% at 50% 92%,rgba(208,172,138,.34),transparent 75%),linear-gradient(155deg,#f7ede2 0%,#f1e2d2 45%,#efe3d7 100%)}
 [data-grad="on"] .hdr,[data-grad="on"] .tabs,[data-grad="on"] .card{border-color:var(--brd-strong)}
+/* 7 & 8. MACOS GLASS THEMES (LIQUID + FROSTED, client-side CSS only, 0 router CPU/RAM) */
+[data-theme="macos-liquid"]{--r:18px;--r-sm:11px;--mac-blur:24px;--mac-sat:180%}
+[data-theme="macos-frosted"]{--r:12px;--r-sm:8px;--mac-blur:15px;--mac-sat:145%}
+[data-theme^="macos-"][data-mode="light"]{
+  --bg:var(--mac-bg-l,#e9f1fb);--bg-sub:rgba(255,255,255,.52);--surf:rgba(255,255,255,.58);--surf-2:rgba(255,255,255,.42);
+  --brd:rgba(255,255,255,.68);--brd-strong:rgba(255,255,255,.92);
+  --txt:#0f172a;--muted:rgba(30,41,59,.68);
+  --pri:var(--mac-pri-l,#007aff);--pri-fg:#ffffff;--pri-soft:var(--mac-pri-soft-l,rgba(0,122,255,.15));
+  --acc:var(--mac-acc-l,#32ade6);--ok:#28cd41;--warn:#ff9500;--err:#ff3b30;--vip:#af52de;
+  --sh:0 12px 32px rgba(15,23,42,.09),inset 0 1px 0 rgba(255,255,255,.88),inset 0 -1px 0 rgba(15,23,42,.04);
+  --sh-hover:0 16px 38px rgba(15,23,42,.13),inset 0 1px 0 rgba(255,255,255,.96);
+  --grad:var(--mac-wall-l);
+}
+[data-theme^="macos-"][data-mode="dark"]{
+  --bg:var(--mac-bg-d,#0b1020);--bg-sub:rgba(18,23,36,.58);--surf:rgba(24,30,46,.50);--surf-2:rgba(255,255,255,.06);
+  --brd:rgba(255,255,255,.16);--brd-strong:rgba(255,255,255,.30);
+  --txt:#f5f7fb;--muted:rgba(226,234,248,.68);
+  --pri:var(--mac-pri-d,#0a84ff);--pri-fg:#ffffff;--pri-soft:var(--mac-pri-soft-d,rgba(10,132,255,.22));
+  --acc:var(--mac-acc-d,#64d2ff);--ok:#30d158;--warn:#ffd60a;--err:#ff453a;--vip:#bf5af2;
+  --sh:0 14px 36px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.24),inset 0 -1px 0 rgba(255,255,255,.04);
+  --sh-hover:0 18px 42px rgba(0,0,0,.52),inset 0 1px 0 rgba(255,255,255,.34);
+  --grad:var(--mac-wall-d);
+}
+[data-theme^="macos-"][data-mode="light"] body{background-image:var(--mac-wall-l);background-attachment:fixed;background-size:cover}
+[data-theme^="macos-"][data-mode="dark"] body{background-image:var(--mac-wall-d);background-attachment:fixed;background-size:cover}
+[data-theme^="macos-"] .hdr,[data-theme^="macos-"] .tabs,[data-theme^="macos-"] .card,[data-theme^="macos-"] .dev,
+[data-theme^="macos-"] .modal,[data-theme^="macos-"] .login-box,[data-theme^="macos-"] .toast{
+  backdrop-filter:blur(var(--mac-blur)) saturate(var(--mac-sat));
+  -webkit-backdrop-filter:blur(var(--mac-blur)) saturate(var(--mac-sat));
+  border-color:var(--brd);border-top-color:var(--brd-strong);
+}
+[data-theme^="macos-"] .card,[data-theme^="macos-"] .dev{box-shadow:var(--sh);transition:transform .2s ease,box-shadow .2s ease,border-radius .25s ease}
+[data-theme="macos-liquid"] .card:hover,[data-theme="macos-liquid"] .dev:hover{transform:translateY(-1.5px);box-shadow:var(--sh-hover)}
+[data-theme="macos-frosted"] .card:hover,[data-theme="macos-frosted"] .dev:hover{box-shadow:var(--sh-hover)}
+[data-theme^="macos-"] .dev{background:var(--surf);border-radius:var(--r)}
+[data-theme^="macos-"] .btn,[data-theme^="macos-"] .pill,[data-theme^="macos-"] .hdr-sel,[data-theme^="macos-"] .fs-group{
+  border-radius:999px;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+}
+[data-theme^="macos-"] .btn.pri{box-shadow:0 4px 14px var(--pri-soft),inset 0 1px 0 rgba(255,255,255,.32)}
+[data-theme^="macos-"] .tab{border-radius:10px}
+[data-theme^="macos-"] .tab.active{background:var(--pri);color:#fff;box-shadow:0 4px 14px var(--pri-soft),inset 0 1px 0 rgba(255,255,255,.30)}
+[data-theme^="macos-"] .tab.active::before{display:none}
+[data-theme^="macos-"] .metric-tile,[data-theme^="macos-"] .gauge-wrap,[data-theme^="macos-"] .kv,
+[data-theme^="macos-"] .sig-box,[data-theme^="macos-"] .uptime-box,[data-theme^="macos-"] .alert-card{
+  background:var(--surf-2);border-color:var(--brd);border-radius:var(--r-sm);
+}
+[data-theme^="macos-"] .bar,[data-theme^="macos-"] .gauge-track,
+[data-theme^="macos-"] .bdg,[data-theme^="macos-"] .sec-badge,[data-theme^="macos-"] .ver-tag{border-radius:999px}
+[data-theme^="macos-"] .inp,[data-theme^="macos-"] select,[data-theme^="macos-"] textarea{
+  background:var(--surf-2);border-color:var(--brd);border-radius:10px;
+}
+.mac-clr-wrap{
+  display:none;align-items:center;gap:4px;padding:2px 6px;
+  border-radius:999px;background:var(--surf);border:1px solid var(--brd);flex-shrink:0;
+}
+[data-theme^="macos-"] .mac-clr-wrap{display:inline-flex}
+.mac-sw{
+  width:15px;height:15px;border-radius:50%;border:1.5px solid rgba(255,255,255,.55);
+  cursor:pointer;padding:0;flex-shrink:0;transition:transform .14s,box-shadow .14s;
+}
+.mac-sw:hover{transform:scale(1.18)}
+.mac-sw.active{box-shadow:0 0 0 2px var(--txt);transform:scale(1.12)}
+.mac-clr-inp{width:20px;height:20px;border:none;background:transparent;padding:0;cursor:pointer;border-radius:50%;overflow:hidden;flex-shrink:0}
+.mac-clr-inp::-webkit-color-swatch-wrapper{padding:0}
+.mac-clr-inp::-webkit-color-swatch{border:1.5px solid rgba(255,255,255,.65);border-radius:50%}
+.mac-clr-lbl{font-size:10.5px;color:var(--muted);font-weight:700;padding-left:2px;white-space:nowrap}
 
 *{box-sizing:border-box;margin:0;padding:0}
 body{
@@ -453,7 +519,19 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
         <option value="olive">معماري زيتوني</option>
         <option value="ink">حبر أحادي</option>
         <option value="espresso">إسبريسو دافئ</option>
+        <option value="macos-liquid">ماك زجاجي سائل (Liquid)</option>
+        <option value="macos-frosted">ماك زجاجي هادئ (Frosted)</option>
       </select>
+      <div class="mac-clr-wrap" id="macClrWrap" title="تغيير لون الخلفية الزجاجية">
+        <span class="mac-clr-lbl">🎨</span>
+        <button type="button" class="mac-sw" data-c="#0a84ff" style="background:#0a84ff" title="أزرق مائي"></button>
+        <button type="button" class="mac-sw" data-c="#8b5cf6" style="background:#8b5cf6" title="بنفسجي"></button>
+        <button type="button" class="mac-sw" data-c="#10b981" style="background:#10b981" title="زمردي"></button>
+        <button type="button" class="mac-sw" data-c="#ec4899" style="background:#ec4899" title="وردي"></button>
+        <button type="button" class="mac-sw" data-c="#f97316" style="background:#f97316" title="برتقالي دافئ"></button>
+        <button type="button" class="mac-sw" data-c="#eab308" style="background:#eab308" title="ذهبي"></button>
+        <input type="color" id="macClrInp" class="mac-clr-inp" value="#0a84ff" title="اختر أي درجة لون مخصصة">
+      </div>
       <button class="btn sm" id="gradBtn" type="button" onclick="toggleGrad()" title="تفعيل أو إطفاء التدرج اللوني">✨ تدرج</button>
       <button class="btn sm" id="modeBtn" type="button" onclick="toggleMode()">☀️ فاتح</button>
       <button id="authBtn" class="btn sm err" type="button" onclick="handleAuthClick()">خروج</button>
@@ -1219,7 +1297,7 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
 </div>
 
 <script>
-const VALID_THEMES = ['forest','swiss','petrol','olive','ink','espresso'];
+const VALID_THEMES = ['forest','swiss','petrol','olive','ink','espresso','macos-liquid','macos-frosted'];
 let S = null, TG_USERS = [], tableMode = window.innerWidth > 900, userPinnedView = false;
 let showOffline = localStorage.getItem('rm_show_offline')==='1', peakD = 0, peakU = 0;
 let dirtyMap = {}, openPin = {};
@@ -1330,6 +1408,52 @@ function setZoom(z){
 }
 function chgZoom(d){ setZoom(curZoom + d); }
 
+function hexToHsl(hex){
+  hex = (hex||'#0a84ff').replace('#','');
+  if(hex.length===3) hex = hex.split('').map(c=>c+c).join('');
+  const r=parseInt(hex.slice(0,2),16)/255, g=parseInt(hex.slice(2,4),16)/255, b=parseInt(hex.slice(4,6),16)/255;
+  const max=Math.max(r,g,b), min=Math.min(r,g,b), l=(max+min)/2;
+  let h=0, s=0;
+  if(max!==min){
+    const d=max-min;
+    s = l>0.5 ? d/(2-max-min) : d/(max+min);
+    if(max===r) h=(g-b)/d+(g<b?6:0);
+    else if(max===g) h=(b-r)/d+2;
+    else h=(r-g)/d+4;
+    h*=60;
+  }
+  return [Math.round(h), Math.round(s*100), Math.round(l*100)];
+}
+function applyMacColor(hex){
+  if(!/^#[0-9a-fA-F]{6}$/.test(hex||'')) hex = '#0a84ff';
+  const hsl = hexToHsl(hex), h = hsl[0], s = Math.max(42, hsl[1]);
+  const h2 = (h+38)%360, h3 = (h+322)%360, h4 = (h+80)%360;
+  const root = document.documentElement.style;
+  root.setProperty('--mac-wall-d',
+    'radial-gradient(ellipse 56% 48% at 15% 18%,hsla('+h+','+Math.min(92,s+10)+'%,56%,.44),transparent 68%),'+
+    'radial-gradient(ellipse 52% 48% at 82% 16%,hsla('+h2+','+Math.min(88,s+5)+'%,58%,.40),transparent 70%),'+
+    'radial-gradient(ellipse 55% 50% at 50% 88%,hsla('+h3+','+Math.min(85,s)+'%,48%,.34),transparent 72%),'+
+    'radial-gradient(ellipse 40% 35% at 86% 78%,hsla('+h4+','+Math.min(82,s)+'%,52%,.22),transparent 70%),'+
+    'linear-gradient(145deg,hsl('+h+',38%,8%) 0%,hsl('+h2+',32%,11%) 50%,hsl('+h+',35%,7%) 100%)');
+  root.setProperty('--mac-wall-l',
+    'radial-gradient(ellipse 56% 48% at 14% 16%,hsla('+h+','+Math.min(92,s+8)+'%,76%,.58),transparent 68%),'+
+    'radial-gradient(ellipse 52% 48% at 84% 18%,hsla('+h2+','+Math.min(88,s+4)+'%,80%,.52),transparent 70%),'+
+    'radial-gradient(ellipse 54% 48% at 50% 90%,hsla('+h3+','+Math.min(85,s)+'%,78%,.46),transparent 72%),'+
+    'radial-gradient(ellipse 40% 35% at 85% 82%,hsla('+h4+','+Math.min(82,s)+'%,82%,.42),transparent 70%),'+
+    'linear-gradient(145deg,hsl('+h+',52%,94%) 0%,hsl('+h2+',48%,95%) 50%,hsl('+h3+',45%,94%) 100%)');
+  root.setProperty('--mac-bg-d', 'hsl('+h+',36%,8%)');
+  root.setProperty('--mac-bg-l', 'hsl('+h+',48%,94%)');
+  root.setProperty('--mac-pri-d', 'hsl('+h+','+Math.min(95,Math.max(72,s))+'%,56%)');
+  root.setProperty('--mac-pri-l', 'hsl('+h+','+Math.min(95,Math.max(75,s))+'%,45%)');
+  root.setProperty('--mac-pri-soft-d', 'hsla('+h+','+Math.min(95,Math.max(72,s))+'%,56%,.24)');
+  root.setProperty('--mac-pri-soft-l', 'hsla('+h+','+Math.min(95,Math.max(75,s))+'%,45%,.15)');
+  root.setProperty('--mac-acc-d', 'hsl('+h2+','+Math.min(92,Math.max(68,s))+'%,66%)');
+  root.setProperty('--mac-acc-l', 'hsl('+h2+','+Math.min(88,Math.max(68,s))+'%,46%)');
+  localStorage.setItem('rm_mac_color', hex);
+  if($('macClrInp')) $('macClrInp').value = hex;
+  document.querySelectorAll('.mac-sw').forEach(b=>b.classList.toggle('active', b.getAttribute('data-c').toLowerCase()===hex.toLowerCase()));
+  drawCanvasChart('ovChart');
+}
 (function initPrefs(){
   let savedTh = localStorage.getItem('rm_theme') || 'forest';
   let savedMd = localStorage.getItem('rm_mode');
@@ -1338,6 +1462,12 @@ function chgZoom(d){ setZoom(curZoom + d); }
   applyThemeMode(savedTh, savedMd);
   const savedGrad = localStorage.getItem('rm_grad');
   applyGrad(savedGrad === null ? true : savedGrad === '1');
+  applyMacColor(localStorage.getItem('rm_mac_color') || '#0a84ff');
+  if($('macClrInp')){
+    $('macClrInp').oninput = function(){ applyMacColor(this.value); };
+    $('macClrInp').onchange = function(){ applyMacColor(this.value); };
+  }
+  document.querySelectorAll('.mac-sw').forEach(b=>{ b.onclick = ()=>applyMacColor(b.getAttribute('data-c')); });
   setFont(localStorage.getItem('rm_font') || 'IBM Plex Sans Arabic');
   setFontSize(curFs);
   setZoom(curZoom);
