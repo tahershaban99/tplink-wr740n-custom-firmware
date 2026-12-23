@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl" data-theme="macos-liquid" data-mode="dark">
+<html lang="ar" dir="rtl" data-theme="macos-obsidian" data-mode="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -99,9 +99,8 @@
 [data-grad="on"][data-theme="espresso"][data-mode="dark"]{--surf:rgba(56,37,25,.62);--bg-sub:rgba(48,32,22,.72);--grad:radial-gradient(ellipse 46% 42% at 22% 18%,rgba(126,62,18,.92),transparent 72%),radial-gradient(ellipse 44% 40% at 44% 20%,rgba(116,72,24,.85),transparent 72%),radial-gradient(ellipse 48% 42% at 68% 22%,rgba(102,58,22,.82),transparent 72%),radial-gradient(ellipse 55% 44% at 50% 92%,rgba(88,52,28,.80),transparent 75%),linear-gradient(155deg,#43271b 0%,#492a16 32%,#3f291c 68%,#3a281e 100%)}
 [data-grad="on"][data-theme="espresso"][data-mode="light"]{--surf:rgba(255,249,242,.74);--bg-sub:rgba(244,232,219,.78);--grad:radial-gradient(ellipse 48% 42% at 22% 18%,rgba(226,162,106,.42),transparent 72%),radial-gradient(ellipse 46% 42% at 50% 20%,rgba(218,174,118,.35),transparent 72%),radial-gradient(ellipse 55% 45% at 50% 92%,rgba(208,172,138,.34),transparent 75%),linear-gradient(155deg,#f7ede2 0%,#f1e2d2 45%,#efe3d7 100%)}
 [data-grad="on"] .hdr,[data-grad="on"] .tabs,[data-grad="on"] .card{border-color:var(--brd-strong)}
-/* 7 & 8. MACOS GLASS THEMES (LIQUID + FROSTED, client-side CSS only, 0 router CPU/RAM) */
+/* 7. MACOS GLASS THEME (LIQUID, client-side CSS only, 0 router CPU/RAM) */
 [data-theme="macos-liquid"]{--r:12px;--r-sm:8px;--mac-blur:24px;--mac-sat:180%}
-[data-theme="macos-frosted"]{--r:8px;--r-sm:6px;--mac-blur:15px;--mac-sat:145%}
 [data-theme^="macos-"][data-mode="light"]{
   --bg:var(--mac-bg-l,#e9f1fb);--bg-sub:rgba(255,255,255,.52);--surf:rgba(255,255,255,.58);--surf-2:rgba(255,255,255,.42);
   --brd:rgba(255,255,255,.68);--brd-strong:rgba(255,255,255,.92);
@@ -132,7 +131,6 @@
 }
 [data-theme^="macos-"] .card,[data-theme^="macos-"] .dev{box-shadow:var(--sh);transition:transform .2s ease,box-shadow .2s ease,border-radius .25s ease}
 [data-theme="macos-liquid"] .card:hover,[data-theme="macos-liquid"] .dev:hover{transform:translateY(-1.5px);box-shadow:var(--sh-hover)}
-[data-theme="macos-frosted"] .card:hover,[data-theme="macos-frosted"] .dev:hover{box-shadow:var(--sh-hover)}
 [data-theme^="macos-"] .dev{background:var(--surf);border-radius:var(--r)}
 [data-theme^="macos-"] .btn,[data-theme^="macos-"] .pill,[data-theme^="macos-"] .hdr-sel,[data-theme^="macos-"] .fs-group{
   border-radius:999px;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
@@ -612,7 +610,7 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
       </div>
       <div class="fs-group" title="استدارة حواف البطاقات">
         <button type="button" onclick="chgRadius(-2)">-</button>
-        <span class="num" id="radLbl" style="cursor:pointer" onclick="setRadius(12)">12px</span>
+        <span class="num" id="radLbl" style="cursor:pointer" onclick="setRadius(20)">20px</span>
         <button type="button" onclick="chgRadius(2)">+</button>
       </div>
       <select class="hdr-sel" id="themeSel" title="اختيار الثيم">
@@ -623,7 +621,6 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
         <option value="ink">حبر أحادي</option>
         <option value="espresso">إسبريسو دافئ</option>
         <option value="macos-liquid">ماك زجاجي سائل (Liquid)</option>
-        <option value="macos-frosted">ماك زجاجي هادئ (Frosted)</option>
         <option value="macos-obsidian">🖤 ماك زجاجي مدخّن (Obsidian)</option>
         <option value="macos-photo">🖼️ ماك زجاجي بصورة خلفية</option>
       </select>
@@ -1410,7 +1407,7 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
 </div>
 
 <script>
-const VALID_THEMES = ['forest','swiss','petrol','olive','ink','espresso','macos-liquid','macos-frosted','macos-obsidian','macos-photo'];
+const VALID_THEMES = ['forest','swiss','petrol','olive','ink','espresso','macos-liquid','macos-obsidian','macos-photo'];
 let S = null, TG_USERS = [], tableMode = window.innerWidth > 900, userPinnedView = false;
 let showOffline = localStorage.getItem('rm_show_offline')==='1', peakD = 0, peakU = 0;
 let dirtyMap = {}, openPin = {};
@@ -1418,7 +1415,7 @@ let histD = new Array(60).fill(0), histU = new Array(60).fill(0), formInit = fal
 let isAdmin = false, observerMode = false, alertsInit = false, lastAlertEl = null, pollTimer = null, pollSeq = 0;
 let curZoom = parseInt(localStorage.getItem('rm_zoom'), 10) || 100;
 let curFs = parseFloat(localStorage.getItem('rm_font_sz')) || 12.5;
-let curRad = (localStorage.getItem('rm_radius') !== null) ? parseInt(localStorage.getItem('rm_radius'), 10) : 12;
+let curRad = (localStorage.getItem('rm_radius') !== null) ? parseInt(localStorage.getItem('rm_radius'), 10) : 20;
 
 const $ = id => document.getElementById(id);
 function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(t._t);t._t=setTimeout(()=>t.style.display='none',3200);}
@@ -1472,7 +1469,7 @@ function gbUnit(){return (S&&S.gb_standard===1000)?1e9:1073741824;}
 
 /* THEME, MODE, FONT & FONT SIZE PERSISTENCE */
 function applyThemeMode(th, md){
-  if(!VALID_THEMES.includes(th)) th = 'macos-liquid';
+  if(!VALID_THEMES.includes(th)) th = 'macos-obsidian';
   md = (md === 'light') ? 'light' : 'dark';
   document.documentElement.setAttribute('data-theme', th);
   document.documentElement.setAttribute('data-mode', md);
@@ -1676,16 +1673,18 @@ function handlePhotoUpload(file){
   rd.readAsDataURL(file);
 }
 (function initPrefs(){
-  if(!localStorage.getItem('rm_default_migrated_macos')){
-    localStorage.setItem('rm_default_migrated_macos', '1');
-    localStorage.setItem('rm_theme', 'macos-liquid');
+  if(!localStorage.getItem('rm_default_migrated_obsidian')){
+    localStorage.setItem('rm_default_migrated_obsidian', '1');
+    localStorage.setItem('rm_theme', 'macos-obsidian');
     localStorage.setItem('rm_mode', 'dark');
     localStorage.setItem('rm_grad', '1');
+    localStorage.setItem('rm_radius', '20');
+    curRad = 20;
     if(!localStorage.getItem('rm_mac_color')) localStorage.setItem('rm_mac_color', '#0a84ff');
   }
-  let savedTh = localStorage.getItem('rm_theme') || 'macos-liquid';
+  let savedTh = localStorage.getItem('rm_theme') || 'macos-obsidian';
   let savedMd = localStorage.getItem('rm_mode') || 'dark';
-  if(!VALID_THEMES.includes(savedTh)) savedTh = 'macos-liquid';
+  if(!VALID_THEMES.includes(savedTh)) savedTh = 'macos-obsidian';
   applyThemeMode(savedTh, savedMd);
   const savedGrad = localStorage.getItem('rm_grad');
   applyGrad(savedGrad === null ? true : savedGrad === '1');
