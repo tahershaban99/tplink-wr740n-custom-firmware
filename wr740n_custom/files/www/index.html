@@ -6,7 +6,7 @@
 <title>مورا راوتر — لوحة التحكم بالراوتر</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Alexandria:wght@400;500;600;700&family=Almarai:wght@400;700&family=Cairo:wght@400;600;700&family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Readex+Pro:wght@400;500;600;700&family=Rubik:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Alexandria:wght@400;500;600;700&family=Almarai:wght@400;700&family=Aref+Ruqaa:wght@400;700&family=Baloo+Bhaijaan+2:wght@400;600;700&family=Cairo:wght@400;600;700&family=Changa:wght@400;600;700&family=El+Messiri:wght@400;600;700&family=Gulzar&family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=Kufam:wght@400;600;700&family=Lalezar&family=Marhey:wght@400;600;700&family=Noto+Sans+Arabic:wght@400;500;600;700&family=Rakkas&family=Readex+Pro:wght@400;500;600;700&family=Reem+Kufi:wght@400;600;700&family=Rubik:wght@400;500;600;700&family=Tajawal:wght@400;500;700&family=Vazirmatn:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 :root{
   --hdr-h:54px;--side-w:220px;--r:8px;--r-sm:6px;--fs-k:1;
@@ -501,6 +501,27 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
         <option value="Almarai">خط: Almarai</option>
         <option value="Cairo">خط: Cairo</option>
         <option value="system-ui">خط: النظام</option>
+        <optgroup label="🍎 خطوط الماك">
+          <option value="mac-sf">SF Pro (ماك الرسمي)</option>
+          <option value="mac-rounded">SF Rounded (ماك ناعم)</option>
+          <option value="mac-inter">Inter + Noto Arabic (عصري)</option>
+          <option value="Tajawal">Tajawal (هادئ)</option>
+          <option value="Vazirmatn">Vazirmatn (واضح)</option>
+          <option value="Noto Sans Arabic">Noto Sans Arabic</option>
+          <option value="mac-mono">SF Mono / Menlo (أكواد)</option>
+        </optgroup>
+        <optgroup label="🎨 خطوط برسم غريب ومميز">
+          <option value="Reem Kufi">Reem Kufi (كوفي هندسي حاد)</option>
+          <option value="Kufam">Kufam (كوفي مستقبلي مائل)</option>
+          <option value="Changa">Changa (مربّع تقني جريء)</option>
+          <option value="El Messiri">El Messiri (كسرات فنية)</option>
+          <option value="Baloo Bhaijaan 2">Baloo Bhaijaan 2 (منتفخ دائري)</option>
+          <option value="Marhey">Marhey (انحناءات حرة)</option>
+          <option value="Lalezar">Lalezar (بوستر ثقيل)</option>
+          <option value="Rakkas">Rakkas (عربي كلاسيكي جريء)</option>
+          <option value="Aref Ruqaa">Aref Ruqaa (خط رقعة يدوي)</option>
+          <option value="Gulzar">Gulzar (رسم نستعليق مزخرف)</option>
+        </optgroup>
       </select>
       <div class="fs-group" title="حجم الخط">
         <button type="button" onclick="chgFontSize(-0.5)">A-</button>
@@ -1392,11 +1413,18 @@ function applyGrad(on){
 function toggleGrad(){
   applyGrad(document.documentElement.getAttribute('data-grad') !== 'on');
 }
+const MAC_FONT_MAP = {
+  'mac-sf': '-apple-system,BlinkMacSystemFont,"SF Pro Arabic","SF Arabic","SF Pro Display","SF Pro Text","Helvetica Neue","Noto Sans Arabic",system-ui,sans-serif',
+  'mac-rounded': 'ui-rounded,"SF Pro Rounded","SF Pro Arabic","Vazirmatn",system-ui,sans-serif',
+  'mac-inter': '"Inter","Noto Sans Arabic",-apple-system,system-ui,sans-serif',
+  'mac-mono': 'ui-monospace,"SF Mono",Menlo,Monaco,"IBM Plex Mono","Noto Sans Arabic",monospace'
+};
 function setFont(f){
-  const fam = (!f || f === 'system-ui') ? 'system-ui,-apple-system,Tahoma,sans-serif' : `"${f}",system-ui,-apple-system,Tahoma,sans-serif`;
+  const key = f || 'IBM Plex Sans Arabic';
+  const fam = MAC_FONT_MAP[key] || ((key === 'system-ui') ? 'system-ui,-apple-system,Tahoma,sans-serif' : `"${key}",system-ui,-apple-system,Tahoma,sans-serif`);
   document.documentElement.style.setProperty('--font-ui', fam);
-  localStorage.setItem('rm_font', f || 'IBM Plex Sans Arabic');
-  if($('fontSel')) $('fontSel').value = f || 'IBM Plex Sans Arabic';
+  localStorage.setItem('rm_font', key);
+  if($('fontSel')) $('fontSel').value = key;
 }
 $('fontSel').onchange = function(){ setFont(this.value); };
 function setFontSize(sz){
