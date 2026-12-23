@@ -165,6 +165,83 @@
 .mac-clr-inp::-webkit-color-swatch-wrapper{padding:0}
 .mac-clr-inp::-webkit-color-swatch{border:1.5px solid rgba(255,255,255,.65);border-radius:50%}
 .mac-clr-lbl{font-size:10.5px;color:var(--muted);font-weight:700;padding-left:2px;white-space:nowrap}
+/* 9 & 10. MACOS OBSIDIAN BENTO + CUSTOM PHOTO GLASS (client-side only, 0 router CPU/RAM) */
+[data-theme="macos-obsidian"],[data-theme="macos-photo"]{--r:20px;--r-sm:12px;--mac-blur:28px;--mac-sat:175%;--obs-alpha:.62;--ph-blur:20px;--ph-scrim:.36}
+[data-theme="macos-photo"]{--mac-blur:var(--ph-blur,20px)}
+[data-theme="macos-obsidian"][data-mode="dark"],[data-theme="macos-photo"][data-mode="dark"]{
+  --bg:#060914;--bg-sub:rgba(var(--ph-tint-d,8,11,22),var(--obs-alpha,.62));--surf:rgba(var(--ph-tint-d,9,12,24),var(--obs-alpha,.62));
+  --surf-2:rgba(255,255,255,.06);--brd:rgba(255,255,255,.15);--brd-strong:rgba(255,255,255,.28);
+  --txt:#f8fafc;--muted:rgba(220,228,245,.76);--pri:var(--ph-pri-d,#3b82f6);--pri-fg:#ffffff;
+  --pri-soft:var(--ph-pri-soft-d,rgba(59,130,246,.22));--acc:var(--ph-acc-d,#cbd5e1);
+  --ok:#34d399;--warn:#fbbf24;--err:#fb7185;--vip:#c4b5fd;
+  --sh:0 20px 50px rgba(0,0,0,.52),0 2px 10px rgba(0,0,0,.30),inset 0 1px 0 rgba(255,255,255,.24),inset 0 -1px 0 rgba(255,255,255,.04);
+  --sh-hover:0 24px 56px rgba(0,0,0,.64),inset 0 1px 0 rgba(255,255,255,.34),inset 0 0 0 1px rgba(255,255,255,.08);
+  --obs-wall:radial-gradient(ellipse 95% 42% at 62% 22%,rgba(148,163,218,.34) 0%,rgba(99,118,186,.16) 38%,transparent 70%),radial-gradient(ellipse 80% 34% at 24% 76%,rgba(165,180,232,.28) 0%,rgba(79,95,160,.14) 42%,transparent 72%),radial-gradient(ellipse 68% 58% at 88% 82%,rgba(129,140,208,.24) 0%,transparent 68%),conic-gradient(from 215deg at 52% 48%,#070a17 0deg,#161f42 58deg,#090d1f 118deg,#2a3566 172deg,#080c1a 232deg,#1d2750 295deg,#070a17 360deg);
+}
+[data-theme="macos-obsidian"][data-mode="light"],[data-theme="macos-photo"][data-mode="light"]{
+  --bg:#dce3f2;--bg-sub:rgba(var(--ph-tint-l,255,255,255),var(--obs-alpha,.54));--surf:rgba(var(--ph-tint-l,255,255,255),var(--obs-alpha,.54));
+  --surf-2:rgba(255,255,255,.44);--brd:rgba(255,255,255,.72);--brd-strong:rgba(255,255,255,.95);
+  --txt:#0b1120;--muted:rgba(15,23,42,.72);--pri:var(--ph-pri-l,#2563eb);--pri-fg:#ffffff;
+  --pri-soft:var(--ph-pri-soft-l,rgba(37,99,235,.15));--acc:var(--ph-acc-l,#475569);
+  --ok:#059669;--warn:#d97706;--err:#e11d48;--vip:#7c3aed;
+  --sh:0 16px 40px rgba(15,23,42,.12),inset 0 1px 0 rgba(255,255,255,.92),inset 0 -1px 0 rgba(15,23,42,.05);
+  --sh-hover:0 20px 46px rgba(15,23,42,.17),inset 0 1px 0 rgba(255,255,255,1);
+  --obs-wall:radial-gradient(ellipse 90% 44% at 62% 20%,rgba(255,255,255,.72) 0%,rgba(199,210,254,.44) 44%,transparent 72%),radial-gradient(ellipse 75% 38% at 22% 78%,rgba(165,180,252,.42) 0%,transparent 70%),conic-gradient(from 215deg at 52% 48%,#cfd8ec 0deg,#e4eaf8 62deg,#c6d0e8 122deg,#eef2ff 178deg,#ccd6eb 236deg,#dde5f6 298deg,#cfd8ec 360deg);
+}
+[data-theme="macos-obsidian"] body{background-color:var(--bg);background-image:var(--obs-wall);background-attachment:fixed;background-size:cover;position:relative}
+[data-theme="macos-photo"] body{background-color:var(--bg);background-image:var(--ph-wall,var(--obs-wall));background-attachment:fixed;background-size:cover;background-position:center center;position:relative}
+[data-theme="macos-obsidian"] body::before{
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:-1;
+  background:radial-gradient(120% 24% at 50% 34%,transparent 44%,rgba(203,213,255,.16) 49%,rgba(255,255,255,.26) 50.5%,rgba(148,163,218,.12) 53%,transparent 60%),radial-gradient(115% 22% at 38% 72%,transparent 43%,rgba(186,198,248,.14) 49%,rgba(241,245,255,.22) 50.5%,rgba(129,140,208,.10) 53%,transparent 60%);
+  transform:rotate(-16deg) scale(1.25);filter:blur(10px);
+}
+[data-theme="macos-photo"][data-mode="dark"] body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:-1;background:radial-gradient(ellipse at center,rgba(0,0,0,calc(var(--ph-scrim,.36) * .35)) 0%,rgba(0,0,0,var(--ph-scrim,.36)) 100%);transition:background .25s ease}
+[data-theme="macos-photo"][data-mode="light"] body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:-1;background:radial-gradient(ellipse at center,rgba(255,255,255,calc(var(--ph-scrim,.28) * .25)) 0%,rgba(255,255,255,var(--ph-scrim,.28)) 100%);transition:background .25s ease}
+[data-theme="macos-obsidian"] .hdr,[data-theme="macos-photo"] .hdr{background:rgba(var(--ph-tint-d,7,10,20),.52);backdrop-filter:blur(26px) saturate(180%);-webkit-backdrop-filter:blur(26px) saturate(180%);border-bottom:1px solid rgba(255,255,255,.12);box-shadow:0 4px 24px rgba(0,0,0,.30)}
+[data-theme="macos-obsidian"][data-mode="light"] .hdr,[data-theme="macos-photo"][data-mode="light"] .hdr{background:rgba(255,255,255,.56);border-bottom:1px solid rgba(255,255,255,.78);box-shadow:0 4px 20px rgba(15,23,42,.06)}
+[data-theme="macos-obsidian"] .tabs,[data-theme="macos-photo"] .tabs{top:calc(var(--hdr-h) + 10px);right:10px;bottom:10px;border-radius:var(--r);border:1px solid var(--brd);border-top-color:var(--brd-strong);background:var(--surf);backdrop-filter:blur(var(--mac-blur)) saturate(var(--mac-sat));-webkit-backdrop-filter:blur(var(--mac-blur)) saturate(var(--mac-sat));box-shadow:var(--sh)}
+@media (max-width:900px){[data-theme="macos-obsidian"] .tabs,[data-theme="macos-photo"] .tabs{top:var(--hdr-h);right:0;bottom:auto;border-radius:0;border-left:none;border-right:none}}
+[data-theme="macos-obsidian"] .main,[data-theme="macos-photo"] .main{margin-right:calc(var(--side-w) + 14px);padding:16px 18px 42px}
+@media (max-width:900px){[data-theme="macos-obsidian"] .main,[data-theme="macos-photo"] .main{margin-right:0}}
+[data-theme="macos-obsidian"] .card,[data-theme="macos-obsidian"] .dev,[data-theme="macos-obsidian"] .modal,[data-theme="macos-obsidian"] .login-box,[data-theme="macos-obsidian"] .toast,
+[data-theme="macos-photo"] .card,[data-theme="macos-photo"] .dev,[data-theme="macos-photo"] .modal,[data-theme="macos-photo"] .login-box,[data-theme="macos-photo"] .toast{
+  background:var(--surf);backdrop-filter:blur(var(--mac-blur)) saturate(var(--mac-sat));-webkit-backdrop-filter:blur(var(--mac-blur)) saturate(var(--mac-sat));
+  border:1px solid var(--brd);border-top-color:var(--brd-strong);border-radius:var(--r);box-shadow:var(--sh);
+  transition:transform .22s ease,box-shadow .22s ease,border-color .22s ease,backdrop-filter .25s ease,background .25s ease;
+}
+[data-theme="macos-obsidian"] .card:hover,[data-theme="macos-obsidian"] .dev:hover,[data-theme="macos-photo"] .card:hover,[data-theme="macos-photo"] .dev:hover{transform:translateY(-2px);box-shadow:var(--sh-hover);border-color:var(--brd-strong)}
+[data-theme="macos-obsidian"] .sec-h,[data-theme="macos-photo"] .sec-h{border-bottom:1px solid rgba(255,255,255,.10)}
+[data-theme="macos-obsidian"][data-mode="light"] .sec-h,[data-theme="macos-photo"][data-mode="light"] .sec-h{border-bottom:1px solid rgba(15,23,42,.09)}
+[data-theme="macos-obsidian"] .metric-tile,[data-theme="macos-obsidian"] .gauge-wrap,[data-theme="macos-obsidian"] .kv,[data-theme="macos-obsidian"] .sig-box,[data-theme="macos-obsidian"] .uptime-box,[data-theme="macos-obsidian"] .alert-card,
+[data-theme="macos-photo"] .metric-tile,[data-theme="macos-photo"] .gauge-wrap,[data-theme="macos-photo"] .kv,[data-theme="macos-photo"] .sig-box,[data-theme="macos-photo"] .uptime-box,[data-theme="macos-photo"] .alert-card{background:var(--surf-2);border:1px solid rgba(255,255,255,.09);border-radius:var(--r-sm)}
+[data-theme="macos-obsidian"] .btn,[data-theme="macos-obsidian"] .pill,[data-theme="macos-obsidian"] .hdr-sel,[data-theme="macos-obsidian"] .fs-group,
+[data-theme="macos-photo"] .btn,[data-theme="macos-photo"] .pill,[data-theme="macos-photo"] .hdr-sel,[data-theme="macos-photo"] .fs-group{border-radius:999px;background:rgba(255,255,255,.09);border-color:rgba(255,255,255,.16);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+[data-theme="macos-obsidian"][data-mode="light"] .btn,[data-theme="macos-obsidian"][data-mode="light"] .pill,[data-theme="macos-obsidian"][data-mode="light"] .hdr-sel,[data-theme="macos-obsidian"][data-mode="light"] .fs-group,
+[data-theme="macos-photo"][data-mode="light"] .btn,[data-theme="macos-photo"][data-mode="light"] .pill,[data-theme="macos-photo"][data-mode="light"] .hdr-sel,[data-theme="macos-photo"][data-mode="light"] .fs-group{background:rgba(255,255,255,.58);border-color:rgba(255,255,255,.82)}
+[data-theme="macos-obsidian"] .btn.pri,[data-theme="macos-photo"] .btn.pri{background:var(--pri);border-color:transparent;color:#fff;box-shadow:0 6px 18px var(--pri-soft),inset 0 1px 0 rgba(255,255,255,.35)}
+[data-theme="macos-obsidian"] .tab,[data-theme="macos-photo"] .tab{border-radius:var(--r-sm)}
+[data-theme="macos-obsidian"] .tab.active,[data-theme="macos-photo"] .tab.active{background:var(--pri);color:#fff;box-shadow:0 6px 18px var(--pri-soft),inset 0 1px 0 rgba(255,255,255,.28)}
+[data-theme="macos-obsidian"] .tab.active::before,[data-theme="macos-photo"] .tab.active::before{display:none}
+[data-theme="macos-obsidian"] .bar,[data-theme="macos-obsidian"] .gauge-track,[data-theme="macos-obsidian"] .bdg,[data-theme="macos-obsidian"] .sec-badge,[data-theme="macos-obsidian"] .ver-tag,
+[data-theme="macos-photo"] .bar,[data-theme="macos-photo"] .gauge-track,[data-theme="macos-photo"] .bdg,[data-theme="macos-photo"] .sec-badge,[data-theme="macos-photo"] .ver-tag{border-radius:999px}
+[data-theme="macos-obsidian"] .bar>i{background:linear-gradient(270deg,#f8fafc,rgba(203,213,225,.72))}
+[data-theme="macos-photo"] .bar>i{background:linear-gradient(270deg,var(--pri),var(--acc))}
+[data-theme="macos-obsidian"] .gauge-fill{background:linear-gradient(270deg,#f8fafc,#94a3b8)}
+[data-theme="macos-photo"] .gauge-fill{background:linear-gradient(270deg,var(--pri),var(--acc))}
+[data-theme="macos-obsidian"] .ring-fg{stroke:#f8fafc}
+[data-theme="macos-photo"] .ring-fg{stroke:var(--pri)}
+[data-theme="macos-obsidian"] .inp,[data-theme="macos-obsidian"] select,[data-theme="macos-obsidian"] textarea,
+[data-theme="macos-photo"] .inp,[data-theme="macos-photo"] select,[data-theme="macos-photo"] textarea{background:var(--surf-2);border-color:var(--brd);border-radius:var(--r-sm)}
+[data-theme="macos-photo"] .mac-clr-wrap{display:none!important}
+.mac-ph-wrap{display:none;align-items:center;gap:5px;padding:2px 7px;border-radius:999px;background:var(--surf);border:1px solid var(--brd);flex-shrink:0}
+[data-theme="macos-photo"] .mac-ph-wrap{display:inline-flex}
+.mac-ph-btn{cursor:pointer;border:none;background:var(--pri);color:#fff;padding:3px 9px;border-radius:999px;font:inherit;font-size:11px;font-weight:700;display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.mac-ph-btn:hover{opacity:.92}
+.mac-ph-clr{width:14px;height:14px;border-radius:50%;border:1.5px solid rgba(255,255,255,.7);display:inline-block;flex-shrink:0}
+.mac-ph-op{cursor:pointer;border:1px solid var(--brd);background:var(--surf-2);color:var(--txt);padding:2.5px 8px;border-radius:999px;font:inherit;font-size:10.5px;font-weight:600;white-space:nowrap;transition:.15s}
+.mac-ph-op:hover{border-color:var(--pri)}
+.mac-ph-op.hi{background:var(--pri-soft);border-color:var(--pri);color:var(--txt)}
+.mac-ph-del{cursor:pointer;border:none;background:transparent;color:var(--err);padding:2px 4px;font-size:12px;font-weight:700}
 
 *{box-sizing:border-box;margin:0;padding:0}
 body{
@@ -547,6 +624,8 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
         <option value="espresso">إسبريسو دافئ</option>
         <option value="macos-liquid">ماك زجاجي سائل (Liquid)</option>
         <option value="macos-frosted">ماك زجاجي هادئ (Frosted)</option>
+        <option value="macos-obsidian">🖤 ماك زجاجي مدخّن (Obsidian)</option>
+        <option value="macos-photo">🖼️ ماك زجاجي بصورة خلفية</option>
       </select>
       <div class="mac-clr-wrap" id="macClrWrap" title="تغيير لون الخلفية الزجاجية">
         <span class="mac-clr-lbl">🎨</span>
@@ -557,6 +636,14 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
         <button type="button" class="mac-sw" data-c="#f97316" style="background:#f97316" title="برتقالي دافئ"></button>
         <button type="button" class="mac-sw" data-c="#eab308" style="background:#eab308" title="ذهبي"></button>
         <input type="color" id="macClrInp" class="mac-clr-inp" value="#0a84ff" title="اختر أي درجة لون مخصصة">
+      </div>
+      <div class="mac-ph-wrap" id="macPhWrap" title="ثيم الصورة الخلفية مع تنسيق تلقائي للألوان">
+        <input type="file" id="macPhFile" accept="image/*" style="display:none">
+        <button type="button" class="mac-ph-btn" id="macPhPick">🖼️ اختر صورة</button>
+        <span class="mac-ph-clr" id="macPhSw" title="اللون المستخرج تلقائياً من الصورة" style="background:#3b82f6"></span>
+        <button type="button" class="mac-ph-op" id="macPhClrBtn" title="التحكم في وضوح الصورة الخلفية">👁️ وضوح: متوازن</button>
+        <button type="button" class="mac-ph-op" id="macPhOpBtn" title="تغيير درجة شفافية البطاقات">شفافية: 56%</button>
+        <button type="button" class="mac-ph-del" id="macPhDel" title="إزالة الصورة والرجوع للخلفية الافتراضية">✕</button>
       </div>
       <button class="btn sm" id="gradBtn" type="button" onclick="toggleGrad()" title="تفعيل أو إطفاء التدرج اللوني">✨ تدرج</button>
       <button class="btn sm" id="modeBtn" type="button" onclick="toggleMode()">☀️ فاتح</button>
@@ -1323,7 +1410,7 @@ canvas{width:100%;display:block;border-radius:var(--r-sm);background:var(--bg-su
 </div>
 
 <script>
-const VALID_THEMES = ['forest','swiss','petrol','olive','ink','espresso','macos-liquid','macos-frosted'];
+const VALID_THEMES = ['forest','swiss','petrol','olive','ink','espresso','macos-liquid','macos-frosted','macos-obsidian','macos-photo'];
 let S = null, TG_USERS = [], tableMode = window.innerWidth > 900, userPinnedView = false;
 let showOffline = localStorage.getItem('rm_show_offline')==='1', peakD = 0, peakU = 0;
 let dirtyMap = {}, openPin = {};
@@ -1497,6 +1584,97 @@ function applyMacColor(hex){
   document.querySelectorAll('.mac-sw').forEach(b=>b.classList.toggle('active', b.getAttribute('data-c').toLowerCase()===hex.toLowerCase()));
   drawCanvasChart('ovChart');
 }
+const PH_OP_STEPS = [0.24, 0.40, 0.56, 0.70];
+const PH_CLARITY = [
+  {id:'ultra', label:'فائق', blur:'3px',  scrim:'0.04', alpha:0.24},
+  {id:'high',  label:'عالي', blur:'10px', scrim:'0.14', alpha:0.40},
+  {id:'mid',   label:'متوازن', blur:'20px', scrim:'0.28', alpha:0.56},
+  {id:'deep',  label:'ضبابي', blur:'32px', scrim:'0.44', alpha:0.70}
+];
+function extractPhotoPalette(img){
+  const c = document.createElement('canvas'); c.width = 64; c.height = 64;
+  const ctx = c.getContext('2d', {willReadFrequently:true});
+  ctx.drawImage(img, 0, 0, 64, 64);
+  const d = ctx.getImageData(0, 0, 64, 64).data;
+  let rS=0, gS=0, bS=0, cnt=0;
+  const bk = new Array(36).fill(0).map(()=>({sc:0,r:0,g:0,b:0,n:0}));
+  for(let i=0;i<d.length;i+=4){
+    if(d[i+3]<128) continue;
+    const r=d[i], g=d[i+1], b=d[i+2];
+    rS+=r; gS+=g; bS+=b; cnt++;
+    const mx=Math.max(r,g,b)/255, mn=Math.min(r,g,b)/255, l=(mx+mn)/2;
+    if(mx!==mn){
+      const df=mx-mn, s=l>0.5?df/(2-mx-mn):df/(mx+mn);
+      if(s>=0.22 && l>=0.15 && l<=0.86){
+        let h = mx===r/255 ? ((g-b)/255/df+(g<b?6:0)) : mx===g/255 ? ((b-r)/255/df+2) : ((r-g)/255/df+4);
+        const bi = Math.floor((h*60)/10)%36;
+        bk[bi].sc += Math.max(0.1, s*(1-Math.abs(l-0.52)/0.6));
+        bk[bi].r+=r; bk[bi].g+=g; bk[bi].b+=b; bk[bi].n++;
+      }
+    }
+  }
+  const avgR=cnt?Math.round(rS/cnt):12, avgG=cnt?Math.round(gS/cnt):18, avgB=cnt?Math.round(bS/cnt):36;
+  let best=null; for(const x of bk) if(x.n>0 && (!best || x.sc>best.sc)) best=x;
+  const ar=best?Math.round(best.r/best.n):avgR, ag=best?Math.round(best.g/best.n):avgG, ab=best?Math.round(best.b/best.n):avgB;
+  const hex='#'+[ar,ag,ab].map(v=>v.toString(16).padStart(2,'0')).join('');
+  const [ah, as] = hexToHsl(hex);
+  const satB=Math.min(92,Math.max(62,as)), ah2=(ah+34)%360;
+  return {
+    tintD:`${Math.round(avgR*.18+6)},${Math.round(avgG*.18+8)},${Math.round(avgB*.18+14)}`,
+    tintL:`${Math.round(238+avgR*.06)},${Math.round(238+avgG*.06)},${Math.round(238+avgB*.06)}`,
+    priD:`hsl(${ah},${satB}%,58%)`, priL:`hsl(${ah},${satB}%,44%)`,
+    priSoftD:`hsla(${ah},${satB}%,58%,.26)`, priSoftL:`hsla(${ah},${satB}%,44%,.16)`,
+    accD:`hsl(${ah2},${Math.max(55,satB-8)}%,72%)`, accL:`hsl(${ah2},${Math.max(55,satB-8)}%,42%)`
+  };
+}
+function applyPhotoData(dataUrl, pal){
+  const st = document.documentElement.style;
+  if(dataUrl) st.setProperty('--ph-wall', `url("${dataUrl}")`); else st.removeProperty('--ph-wall');
+  const keys = ['--ph-tint-d','--ph-tint-l','--ph-pri-d','--ph-pri-l','--ph-pri-soft-d','--ph-pri-soft-l','--ph-acc-d','--ph-acc-l'];
+  if(!pal){ keys.forEach(k=>st.removeProperty(k)); if($('macPhSw')) $('macPhSw').style.background='#3b82f6'; return; }
+  st.setProperty('--ph-tint-d',pal.tintD); st.setProperty('--ph-tint-l',pal.tintL);
+  st.setProperty('--ph-pri-d',pal.priD); st.setProperty('--ph-pri-l',pal.priL);
+  st.setProperty('--ph-pri-soft-d',pal.priSoftD); st.setProperty('--ph-pri-soft-l',pal.priSoftL);
+  st.setProperty('--ph-acc-d',pal.accD); st.setProperty('--ph-acc-l',pal.accL);
+  if($('macPhSw')) $('macPhSw').style.background = pal.priD;
+  drawCanvasChart('ovChart');
+}
+function applyPhotoOpacity(val){
+  const v = Math.min(0.82, Math.max(0.18, Number(val)||0.56));
+  document.documentElement.style.setProperty('--obs-alpha', String(v));
+  localStorage.setItem('rm_mac_photo_op', String(v));
+  if($('macPhOpBtn')) $('macPhOpBtn').textContent = 'شفافية: '+Math.round(v*100)+'%';
+}
+function applyPhotoClarity(modeId, syncAlpha){
+  const m = PH_CLARITY.find(x=>x.id===modeId) || PH_CLARITY[2];
+  const st = document.documentElement.style;
+  st.setProperty('--ph-blur', m.blur); st.setProperty('--ph-scrim', m.scrim);
+  localStorage.setItem('rm_mac_photo_clarity', m.id);
+  if(syncAlpha) applyPhotoOpacity(m.alpha);
+  const b = $('macPhClrBtn');
+  if(b){ b.textContent = '👁️ وضوح: '+m.label; b.classList.toggle('hi', m.id==='ultra'||m.id==='high'); }
+}
+function handlePhotoUpload(file){
+  if(!file) return;
+  const rd = new FileReader();
+  rd.onload = ev=>{
+    const img = new Image();
+    img.onload = ()=>{
+      const pal = extractPhotoPalette(img);
+      const maxD = 1440; let tw=img.width, th=img.height;
+      if(tw>maxD||th>maxD){ const k=maxD/Math.max(tw,th); tw=Math.round(tw*k); th=Math.round(th*k); }
+      const c = document.createElement('canvas'); c.width=tw; c.height=th;
+      c.getContext('2d').drawImage(img,0,0,tw,th);
+      let dataUrl = c.toDataURL('image/jpeg', 0.80);
+      try{ localStorage.setItem('rm_mac_photo_img', dataUrl); localStorage.setItem('rm_mac_photo_pal', JSON.stringify(pal)); }
+      catch(e){ dataUrl=c.toDataURL('image/jpeg',0.55); try{ localStorage.setItem('rm_mac_photo_img',dataUrl); localStorage.setItem('rm_mac_photo_pal',JSON.stringify(pal)); }catch(_){} }
+      applyPhotoData(dataUrl, pal);
+      toast('🎨 تم تطبيق الصورة وتنسيق ألوان الواجهة تلقائياً!');
+    };
+    img.src = ev.target.result;
+  };
+  rd.readAsDataURL(file);
+}
 (function initPrefs(){
   if(!localStorage.getItem('rm_default_migrated_macos')){
     localStorage.setItem('rm_default_migrated_macos', '1');
@@ -1517,6 +1695,29 @@ function applyMacColor(hex){
     $('macClrInp').onchange = function(){ applyMacColor(this.value); };
   }
   document.querySelectorAll('.mac-sw').forEach(b=>{ b.onclick = ()=>applyMacColor(b.getAttribute('data-c')); });
+  const savedPhImg = localStorage.getItem('rm_mac_photo_img');
+  let savedPhPal = null; try{ savedPhPal = JSON.parse(localStorage.getItem('rm_mac_photo_pal')||'null'); }catch(e){}
+  if(savedPhImg) applyPhotoData(savedPhImg, savedPhPal);
+  applyPhotoClarity(localStorage.getItem('rm_mac_photo_clarity')||'mid', false);
+  applyPhotoOpacity(localStorage.getItem('rm_mac_photo_op')||0.56);
+  if($('macPhPick') && $('macPhFile')){
+    $('macPhPick').onclick = ()=>$('macPhFile').click();
+    $('macPhFile').onchange = function(){ if(this.files&&this.files[0]) handlePhotoUpload(this.files[0]); this.value=''; };
+  }
+  if($('macPhDel')) $('macPhDel').onclick = ()=>{
+    localStorage.removeItem('rm_mac_photo_img'); localStorage.removeItem('rm_mac_photo_pal');
+    applyPhotoData(null, null); toast('تمت إزالة الصورة والرجوع للخلفية الافتراضية');
+  };
+  if($('macPhClrBtn')) $('macPhClrBtn').onclick = ()=>{
+    const cur=localStorage.getItem('rm_mac_photo_clarity')||'mid';
+    const idx=PH_CLARITY.findIndex(x=>x.id===cur);
+    applyPhotoClarity(PH_CLARITY[(idx+1)%PH_CLARITY.length].id, true);
+  };
+  if($('macPhOpBtn')) $('macPhOpBtn').onclick = ()=>{
+    const cur=parseFloat(localStorage.getItem('rm_mac_photo_op')||'0.56');
+    const idx=PH_OP_STEPS.findIndex(v=>Math.abs(v-cur)<0.04);
+    applyPhotoOpacity(PH_OP_STEPS[(idx+1)%PH_OP_STEPS.length]);
+  };
   setFont(localStorage.getItem('rm_font') || 'IBM Plex Sans Arabic');
   setFontSize(curFs);
   setZoom(curZoom);
