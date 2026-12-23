@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl" data-theme="forest" data-mode="light">
+<html lang="ar" dir="rtl" data-theme="macos-liquid" data-mode="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -1358,8 +1358,8 @@ function gbUnit(){return (S&&S.gb_standard===1000)?1e9:1073741824;}
 
 /* THEME, MODE, FONT & FONT SIZE PERSISTENCE */
 function applyThemeMode(th, md){
-  if(!VALID_THEMES.includes(th)) th = 'forest';
-  md = (md === 'dark') ? 'dark' : 'light';
+  if(!VALID_THEMES.includes(th)) th = 'macos-liquid';
+  md = (md === 'light') ? 'light' : 'dark';
   document.documentElement.setAttribute('data-theme', th);
   document.documentElement.setAttribute('data-mode', md);
   localStorage.setItem('rm_theme', th);
@@ -1455,10 +1455,16 @@ function applyMacColor(hex){
   drawCanvasChart('ovChart');
 }
 (function initPrefs(){
-  let savedTh = localStorage.getItem('rm_theme') || 'forest';
-  let savedMd = localStorage.getItem('rm_mode');
-  if(!savedMd) savedMd = (savedTh === 'light') ? 'light' : 'light';
-  if(!VALID_THEMES.includes(savedTh)) savedTh = 'forest';
+  if(!localStorage.getItem('rm_default_migrated_macos')){
+    localStorage.setItem('rm_default_migrated_macos', '1');
+    localStorage.setItem('rm_theme', 'macos-liquid');
+    localStorage.setItem('rm_mode', 'dark');
+    localStorage.setItem('rm_grad', '1');
+    if(!localStorage.getItem('rm_mac_color')) localStorage.setItem('rm_mac_color', '#0a84ff');
+  }
+  let savedTh = localStorage.getItem('rm_theme') || 'macos-liquid';
+  let savedMd = localStorage.getItem('rm_mode') || 'dark';
+  if(!VALID_THEMES.includes(savedTh)) savedTh = 'macos-liquid';
   applyThemeMode(savedTh, savedMd);
   const savedGrad = localStorage.getItem('rm_grad');
   applyGrad(savedGrad === null ? true : savedGrad === '1');
