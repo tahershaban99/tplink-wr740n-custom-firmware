@@ -241,9 +241,9 @@
 .mac-ph-op.hi{background:var(--pri-soft);border-color:var(--pri);color:var(--txt)}
 .mac-ph-del{cursor:pointer;border:none;background:transparent;color:var(--err);padding:2px 4px;font-size:12px;font-weight:700}
 /* 11. MACOS BLACK SMOKE (ULTRA DARK GLASS, client-side only, 0 router CPU/RAM) */
-[data-theme="macos-blacksmoke"]{--r:20px;--r-sm:12px;--mac-blur:var(--smk-blur,28px);--mac-sat:165%;--obs-alpha:var(--smk-alpha,.52)}
+[data-theme="macos-blacksmoke"]{--r:20px;--r-sm:12px;--mac-blur:var(--smk-blur,28px);--mac-sat:165%}
 [data-theme="macos-blacksmoke"][data-mode="dark"]{
-  --bg:#010102;--bg-sub:rgba(8,8,10,var(--obs-alpha,.52));--surf:rgba(8,8,10,var(--obs-alpha,.52));
+  --bg:#010102;--bg-sub:rgba(8,8,10,var(--smk-alpha,.52));--surf:rgba(8,8,10,var(--smk-alpha,.52));
   --surf-2:rgba(255,255,255,.04);--brd:rgba(255,255,255,.10);--brd-strong:rgba(255,255,255,.22);
   --txt:#f4f4f5;--muted:rgba(212,212,216,.70);--pri:#e4e4e7;--pri-fg:#09090b;
   --pri-soft:rgba(244,244,245,.15);--acc:#a1a1aa;
@@ -253,7 +253,7 @@
   --smk-wall:radial-gradient(ellipse 80% 36% at 68% 16%,rgba(255,255,255,.065) 0%,rgba(113,113,122,.028) 42%,transparent 72%),radial-gradient(ellipse 68% 34% at 18% 84%,rgba(212,212,216,.05) 0%,rgba(63,63,70,.022) 45%,transparent 72%),radial-gradient(ellipse 55% 45% at 88% 82%,rgba(82,82,91,.045) 0%,transparent 68%),conic-gradient(from 212deg at 52% 48%,#000000 0deg,#0c0c0f 62deg,#010102 128deg,#111115 182deg,#000000 242deg,#0a0a0d 304deg,#000000 360deg);
 }
 [data-theme="macos-blacksmoke"][data-mode="light"]{
-  --bg:#e4e4e7;--bg-sub:rgba(255,255,255,var(--obs-alpha,.58));--surf:rgba(255,255,255,var(--obs-alpha,.58));
+  --bg:#e4e4e7;--bg-sub:rgba(255,255,255,var(--smk-alpha,.58));--surf:rgba(255,255,255,var(--smk-alpha,.58));
   --surf-2:rgba(255,255,255,.46);--brd:rgba(255,255,255,.78);--brd-strong:rgba(255,255,255,.96);
   --txt:#18181b;--muted:rgba(39,39,42,.70);--pri:#18181b;--pri-fg:#fafafa;
   --pri-soft:rgba(24,24,27,.14);--acc:#52525b;
@@ -268,7 +268,7 @@
   background:radial-gradient(120% 22% at 50% 32%,transparent 45%,rgba(228,228,231,.045) 49%,rgba(255,255,255,.085) 50.5%,rgba(113,113,122,.035) 53%,transparent 60%),radial-gradient(115% 20% at 38% 74%,transparent 44%,rgba(212,212,216,.04) 49%,rgba(244,244,245,.065) 50.5%,rgba(82,82,91,.03) 53%,transparent 60%);
   transform:rotate(-16deg) scale(1.25);filter:blur(10px);
 }
-[data-theme="macos-blacksmoke"][data-mode="dark"] .hdr{background:rgba(4,4,6,calc(var(--obs-alpha,.52) * .90));backdrop-filter:blur(26px) saturate(165%);-webkit-backdrop-filter:blur(26px) saturate(165%);border-bottom:1px solid rgba(255,255,255,.09);box-shadow:0 4px 24px rgba(0,0,0,.45)}
+[data-theme="macos-blacksmoke"][data-mode="dark"] .hdr{background:rgba(4,4,6,calc(var(--smk-alpha,.52) * .90));backdrop-filter:blur(26px) saturate(165%);-webkit-backdrop-filter:blur(26px) saturate(165%);border-bottom:1px solid rgba(255,255,255,.09);box-shadow:0 4px 24px rgba(0,0,0,.45)}
 [data-theme="macos-blacksmoke"][data-mode="light"] .hdr{background:rgba(255,255,255,.62);backdrop-filter:blur(24px) saturate(160%);-webkit-backdrop-filter:blur(24px) saturate(160%);border-bottom:1px solid rgba(255,255,255,.84);box-shadow:0 4px 20px rgba(24,24,27,.06)}
 [data-theme="macos-blacksmoke"] .tabs{top:calc(var(--hdr-h) + 10px);right:10px;bottom:10px;border-radius:var(--r);border:1px solid var(--brd);border-top-color:var(--brd-strong);background:var(--surf);backdrop-filter:blur(var(--mac-blur)) saturate(var(--mac-sat));-webkit-backdrop-filter:blur(var(--mac-blur)) saturate(var(--mac-sat));box-shadow:var(--sh)}
 @media (max-width:900px){[data-theme="macos-blacksmoke"] .tabs{top:var(--hdr-h);right:0;bottom:auto;border-radius:0;border-left:none;border-right:none}}
