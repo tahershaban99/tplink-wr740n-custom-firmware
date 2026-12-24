@@ -1,4 +1,4 @@
-name: Publish Firmware Release
+name: Publish MoraOS Firmware Release
 
 on:
   push:
@@ -21,23 +21,41 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Determine release tag
+      - name: Determine release tag & notes
         id: meta
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
-            echo "title=RouterMeter ${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+            TAG="${GITHUB_REF#refs/tags/}"
+            TITLE="MoraOS — RouterMeter ${TAG}"
           else
-            echo "tag=latest" >> "$GITHUB_OUTPUT"
-            echo "title=RouterMeter Latest (${GITHUB_SHA::7})" >> "$GITHUB_OUTPUT"
+            TAG="latest"
+            TITLE="MoraOS — RouterMeter Latest (${GITHUB_SHA::7})"
           fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "title=${TITLE}" >> "$GITHUB_OUTPUT"
+          {
+            echo "## ${TITLE}"
+            echo ""
+            echo "Embedded Network Control, Traffic Shaping & Quota Management OS for **TP-Link TL-WR740N v4** (OpenWrt 18.06.9, \`4 MB Flash / 32 MB RAM\`)."
+            echo ""
+            echo "### Downloads"
+            echo "- **\`routermeter-wr740n-v4-sysupgrade.bin\`** — Upgrade an existing OpenWrt / MoraOS installation (preserves \`/etc/rmeter/\`)."
+            echo "- **\`routermeter-wr740n-v4-factory.bin\`** — First-time flash from stock TP-Link firmware."
+            echo ""
+            echo "### SHA-256 Checksums"
+            echo '```text'
+            cat output/sha256sums.txt
+            echo '```'
+            echo ""
+            echo "Full technical blueprint & porting guide: [ARCHITECTURE.md](https://github.com/${GITHUB_REPOSITORY}/blob/main/ARCHITECTURE.md)"
+          } > /tmp/release_notes.md
 
       - name: Create or update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: ${{ steps.meta.outputs.title }}
-          body_path: output/sha256sums.txt
+          body_path: /tmp/release_notes.md
           files: |
             output/routermeter-wr740n-v4-sysupgrade.bin
             output/routermeter-wr740n-v4-factory.bin
