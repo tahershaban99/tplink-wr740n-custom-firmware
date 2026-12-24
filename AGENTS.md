@@ -1,5 +1,7 @@
 # Project Rules — RouterMeter (TL-WR740N v4)
 
+> For full architecture, data structures, API/IPC contracts, theme system, build pipeline, and feature-porting guide, read [ARCHITECTURE.md](ARCHITECTURE.md).
+
 ## Automatic Build, Git Commit & Push After Every Change
 Whenever you make any code, UI, test, or configuration change in this repository:
 1. If anything under `wr740n_custom/` changed and `output/` has not yet been rebuilt for that change, run the full build & verification pipeline in WSL:
