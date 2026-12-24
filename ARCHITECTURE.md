@@ -88,14 +88,82 @@ flowchart LR
 - `fazakkir_status.json` — cached prayer schedule & next prayer
 
 ### Flash (`/etc/rmeter/` — preserved across `sysupgrade` via `/etc/sysupgrade.conf`)
-- `config.conf` — `rmeter_config_t`
-- `devices.db` — `rmeter_device_t[]` (up to `RMETER_MAX_DEVICES = 64`)
-- `tg_alerts.conf` — custom Arabic alert templates (up to 8 slots, 256 bytes each)
-- `tg_quotas.conf` — Telegram per-user shared quotas (up to `RMETER_MAX_TG_QUOTAS = 24`)
+- `config.conf` — key=value text format (see Section 4.1)
+- `devices.db` — pipe-delimited text format, up to `RMETER_MAX_DEVICES = 64` (see Section 4.2)
+- `tg_alerts.conf` — custom Arabic alert templates, `slot=message` (`0..7`, max 256 bytes each)
+- `tg_quotas.conf` — Telegram per-user shared quotas, pipe-delimited, up to `RMETER_MAX_TG_QUOTAS = 24` (see Section 4.3)
 - `fazakkir.json` — prayer/azkar settings & cards (up to `FAZAKKIR_MAX_CARDS = 24`)
 - `auth.conf` — admin credentials
 - `sched_reboot.flag` — scheduled reboot marker
 - `tg_ca.pem` — TLS root CA bundle (read-only in SquashFS)
+
+> **Atomic write invariant:** All RAM and Flash files are written to `<path>.tmp`, closed/committed, and atomically replaced with `rename()`. Never write directly over a live state file.
+
+#### 4.1 `config.conf` Exact Keys (`key=value`)
+```ini
+main_quota_bytes=<u64>
+archived_used_bytes=<u64>
+wan_used_bytes=<u64>
+wan_raw_bytes=<u64>
+cal_base_raw=<u64>
+cal_base_isp=<u64>
+wan_down_kbps=<u32>
+wan_up_kbps=<u32>
+start_date=<YYYY-MM-DD>
+end_date=<YYYY-MM-DD>
+period_days=<u16>
+gb_standard=<1000|1024>
+scale_pct=<50..200>
+scale_bp=<5000..20000>
+scale_mode=<0|1>
+scale_migrated=<0|1>
+cal_has_base=<0|1>
+auto_reboot_enabled=<0|1>
+auto_reboot_hour=<0..23>
+auto_reboot_min=<0..59>
+auto_reboot_tz=<int8>
+tg_enabled=<0|1>
+tg_interactive=<0|1>
+tg_token=<string>
+tg_admin_ids=<csv chat ids>
+tg_thresholds=<e.g. 50,75,90,95,100>
+main_alert_flags=<u16 bitmask>
+tg_last_update_id=<i64>
+ota_version_url=<url>
+observer_mode_enabled=<0|1>
+ota_auto_check_enabled=<0|1>
+unassigned_policy_enabled=<0|1>
+unassigned_quota_bytes=<u64>
+unassigned_down_kbps=<u32>
+unassigned_up_kbps=<u32>
+daily_ymd=<YYYYMMDD>
+```
+
+#### 4.2 `devices.db` Exact Record Format (16 pipe-delimited columns)
+```text
+mac|bound_ip|name|up_bytes|down_bytes|quota_bytes|cap_up_kbps|cap_down_kbps|blocked|auto_blocked|gaming_mode|alert_flags|tg_chat_id|speed_unlocked|today_bytes|yday_bytes
+```
+Example:
+```text
+AA:BB:CC:11:22:01|192.168.1.105|Laptop|1234567|98765432|85899345920|0|0|0|0|1|0|1001001|1|5000000|4200000
+```
+
+#### 4.3 `tg_quotas.conf` Exact Record Format (4 pipe-delimited columns)
+```text
+chat_id|label|total_quota_bytes|alert_flags
+```
+
+#### 4.4 `fast.json` Exact Schema (`/tmp/rmeter/fast.json`)
+```json
+{"ok":true,"up":12345,"wan_up":12000,"dn_bps":12500000,"up_bps":2800000,"cpu_pct":18,"cpu_load":0.24,"ram_tot":29184,"ram_free":14820,"fl_tot":320,"fl_free":196,"live":false,"time_ok":true,"rtime":"2026-12-24 14:30:00"}
+```
+
+#### 4.5 `state.json` Core Top-Level Keys (`/tmp/rmeter/state.json`)
+Returned wrapped by `rmeter_cgi` as `{"ok":true,"authenticated":<bool>,"state":{...},"tg_users":[...]}`:
+- Metadata & health: `fw_version`, `wan_if`, `wan_proto`, `wan_ip`, `wan_gw`, `lan_ip`, `pppoe_up`, `uptime_s`, `wan_uptime_s`, `ram_total_kb`, `ram_free_kb`, `cpu_load`, `cpu_pct`, `live_boost`, `flash_total_kb`, `flash_free_kb`, `time_synced`, `router_time`, `wifi_ssid`
+- Prayer preview: `next_prayer_name`, `next_prayer_time`, `next_prayer_rem_min`
+- Policy & flags: `observer_mode`, `ota_auto_check`, `unassigned_policy_enabled`, `unassigned_quota_bytes`, `unassigned_down_kbps`, `unassigned_up_kbps`
+- Plus device array (`devices[]`), quota/calibration fields, and Telegram config/alert fields.
 
 ---
 
@@ -122,9 +190,22 @@ flowchart LR
 - On rollover: `yday_bytes = today_bytes; today_bytes = 0;`.
 
 ### QoS & Traffic Shaping (`firewall.c`)
-- `fw_ensure_device_rules()` maintains per-IP rules in `RMETER_DL` / `RMETER_UL`.
-- `fw_sync_blocks_and_vip()` applies manual/auto blocks and DSCP `EF` marking for `gaming_mode`.
-- `fw_apply_tc()` builds HTB classes on LAN/WAN with separate bulk/fast queues (`1:cid`, `2:cid`) and enforces `cap_up_kbps` / `cap_down_kbps` (bypassed when `speed_unlocked` is true).
+- **Chains created & hooked by `fw_init()`:**
+  - `filter` table:
+    - `FORWARD` #1 → `RMETER_BLK` (flushed & rebuilt on sync; `-m mac --mac-source <mac> -j DROP` plus IP `-s`/`-d` `DROP` rules)
+    - `FORWARD` #2 → `RMETER_DL` (`! -i br-lan -o br-lan -d <ip> -j RETURN` for download accounting)
+    - `FORWARD` #3 → `RMETER_UL` (`-i br-lan ! -o br-lan -s <ip> -j RETURN` for upload accounting)
+  - `mangle` table:
+    - `FORWARD` #1 → `RMETER_VIP` (sets `-j DSCP --set-dscp 46` / EF for `gaming_mode` devices)
+    - `FORWARD` append → `RMETER_MARK` (upload packet marking for `tc`)
+- **Counter reading (`fw_read_counters()`):** Runs a single `popen()` stream outputting:
+  1. `iptables -L RMETER_DL -v -n -x`
+  2. `iptables -L RMETER_UL -v -n -x`
+  3. `echo __RMETER_TC_DL__;` + `tc -s` download output
+  4. `echo __RMETER_TC_UL__;` + `tc -s` upload output
+  Parsed by `fw_read_counters_stream()` (also directly unit-testable with fake `FILE*` streams).
+- **Orphan cleanup:** `prune_orphan_chain_rules()` removes stale IP rules not belonging to any tracked device.
+- **Traffic shaping (`fw_apply_tc()`):** Builds HTB classes on LAN/WAN with separate bulk/fast queues (`1:cid`, `2:cid`) and enforces `cap_up_kbps` / `cap_down_kbps` (bypassed when `speed_unlocked` is true).
 
 ### Unassigned Device Policy
 - Devices without a linked Telegram user (`tg_chat_id` empty) can automatically inherit default `unassigned_quota_bytes`, `unassigned_down_kbps`, and `unassigned_up_kbps`.
@@ -147,7 +228,8 @@ flowchart LR
 - **Fazakkir:** `fazakkir_save`
 - **OTA:** `ota_check`, `ota_url`, `ota_upload` (multipart/raw binary upload with 180s timeout)
 
-### Forwarded IPC Actions (`main.c` — `rmeterd` UNIX socket)
+### Forwarded IPC Actions (`main.c` — `/tmp/rmeter/ctrl.sock`)
+- **Transport:** `AF_UNIX` `SOCK_STREAM` socket at `/tmp/rmeter/ctrl.sock` (`chmod 0666`), unlinked & recreated on daemon startup.
 - **Device CRUD & Controls:** `ping`, `device_save`, `device_block`, `device_gaming`, `device_speed_unlock`, `device_add_quota`, `device_reset`, `device_delete`
 - **Quota & Calibration:** `main_quota`, `meter_scale`, `meter_isp_sync`, `meter_reset_all`
 - **Telegram & Alerts:** `telegram_save`, `tg_alerts_save`, `tg_user_quota_save`, `tg_user_quota_delete`, `unassigned_policy_save`
@@ -219,23 +301,46 @@ Pipeline steps:
 
 ---
 
-## 11. Porting / Reuse Guide
+## 11. Modular Feature Porting Recipes
 
-Use this checklist when copying any feature into a new project:
+Each recipe lists the exact files to copy, key invariants, and gotchas so you can drop a single feature into another project cleanly.
 
-- **Porting the `macos-blacksmoke` theme:**
-  1. Copy the `/* 11. MACOS BLACK SMOKE ... */` CSS block from `wr740n_custom/files/www/index.html`.
-  2. Copy `#macSmkWrap` HTML (`#smkAlphaRng`, `#smkBlurRng`) into your header.
-  3. Copy `applySmokeAlpha()` / `applySmokeBlur()` and wire `oninput` + `localStorage`.
-  4. Keep `--smk-alpha` / `--smk-blur` **independent** of any other theme's inline root CSS variable.
-- **Porting the CGI ↔ Daemon IPC pattern:**
-  1. Copy `json_util.c/.h`, the UNIX socket server in `main.c`, and client helper in `rmeter_cgi.c`.
-  2. Keep high-frequency read telemetry on a separate `/tmp/.../fast.json` symlinked into the web root.
-- **Porting ISP calibration / accounting:**
-  1. Copy `meter_scaled_bytes()`, `meter_sync_isp_usage()`, and `scale_bp` basis-point fields from `rmeter.h` / `meter.c`.
-  2. Keep `test_unit.c` cases for legacy migration, rollover, and two-point sync.
-- **Porting `iptables` + `tc` HTB shaping:**
-  1. Copy `firewall.c/.h` together with `test_meter_fw.c` (`-Wl,--wrap=...` lets you verify every emitted shell command on a dev machine without root or OpenWrt).
-- **Porting Telegram bot or Fazakkir:**
-  1. Copy `telegram.c/.h` (requires `tg_ca.pem` or system CA bundle) and/or `fazakkir.c/.h`.
-  2. Guard HTTPS calls with bounded response files in `/tmp` and clean up on exit.
+### 11.1 `macos-blacksmoke` Glass Theme + Live Opacity/Blur Sliders
+- **Copy from:** `wr740n_custom/files/www/index.html`
+  - CSS block: `/* 11. MACOS BLACK SMOKE ... */` through `.mac-smk-val`
+  - HTML header pill: `#macSmkWrap` (`#smkAlphaRng` `25–85%`, `#smkBlurRng` `6–40px`)
+  - JS helpers: `applySmokeAlpha()`, `applySmokeBlur()`, and `localStorage` keys `rm_smoke_alpha` / `rm_smoke_blur`
+- **Gotcha:** Keep `--smk-alpha` / `--smk-blur` **independent** of any other theme's inline root CSS variable (e.g. never alias through `--obs-alpha` if another function sets `--obs-alpha` inline on `<html>`).
+
+### 11.2 CGI ↔ Daemon UNIX Socket IPC + Zero-CGI Fast Polling
+- **Copy from:** `src/json_util.c/.h`, socket server in `src/main.c` (`/tmp/rmeter/ctrl.sock`), client helper in `src/rmeter_cgi.c`, `fast.json` writer in `src/meter.c`.
+- **Invariants:**
+  - Always use `*.tmp` + `rename()` when updating `/tmp/rmeter/fast.json` and `/tmp/rmeter/state.json`.
+  - Symlink `/www/fast.json -> /tmp/rmeter/fast.json` in `init.d` so high-frequency polling avoids forking CGI.
+  - Keep session token at `/tmp/rmeter/session.tok` (RAM only) so reboots invalidate sessions cleanly.
+
+### 11.3 Traffic Accounting, ISP Two-Point Calibration & Daily Rollover
+- **Copy from:** `src/rmeter.h` (`rmeter_device_t`, `rmeter_config_t`), `src/meter.c` (`meter_scaled_bytes()`, `meter_sync_isp_usage()`, `meter_check_daily_rollover()`), `tests/test_unit.c`.
+- **Invariants:**
+  - Store calibration as integer basis points `scale_bp` (`5000..20000`, `10000 = 100.00%`) instead of floating-point multipliers.
+  - Track `archived_used_bytes` so deleting devices never reduces total package consumption.
+  - Prefer post-HTB `tc -s` deltas when `has_tc_up`/`has_tc_down` are observed; fall back to `iptables` raw counters otherwise.
+
+### 11.4 `iptables` + `tc` HTB QoS & Block/VIP Engine
+- **Copy from:** `src/firewall.c/.h` and `tests/test_meter_fw.c`.
+- **Invariants:**
+  - Keep `RMETER_BLK`, `RMETER_DL`, `RMETER_UL` in `filter` and `RMETER_VIP` (DSCP 46/EF) + `RMETER_MARK` in `mangle`.
+  - Compile `tests/test_meter_fw.c` with `-Wl,--wrap=system -Wl,--wrap=popen -Wl,--wrap=pclose -Wl,--wrap=fopen` to verify every generated shell command on a normal Linux host with zero root/router access.
+
+### 11.5 Telegram Bot + Multi-User Shared Quotas + Custom Alerts
+- **Copy from:** `src/telegram.c/.h`, `files/etc/rmeter/tg_ca.pem`, `tests/test_telegram.c`.
+- **Invariants:**
+  - Verify HTTPS with a minimal CA bundle (`tg_ca.pem`).
+  - Write API responses to bounded temp files (`/tmp/rmeter/tg_resp_<seq>.json`) and unlink after parsing.
+  - Persist `tg_last_update_id` to prevent replaying old commands after reboot.
+
+### 11.6 Fazakkir (Prayer Times + Azkar + Optional Prayer Blocking)
+- **Copy from:** `src/fazakkir.c/.h` and its `fazakkir_*` handlers in `main.c` / `rmeter_cgi.c`.
+- **Invariants:**
+  - Cache daily prayer schedule in `fazakkir.json` (`prayer_date`, `prayer_times[6]`, `prayer_synced_online`) so offline reboots keep working.
+  - Target specific MACs (`prayer_macs[]`) when `prayer_action` is `1` (block) or `2` (throttle).
