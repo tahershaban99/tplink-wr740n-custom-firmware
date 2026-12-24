@@ -2,7 +2,7 @@
 
 <img src="docs/mora-logo.jpg" alt="MoraOS Logo" width="120" style="border-radius:24px" />
 
-# MoraOS — RouterMeter
+# MoRa OS — RouterMeter
 
 ### Embedded Network Control, Traffic Shaping & Quota Management OS
 
